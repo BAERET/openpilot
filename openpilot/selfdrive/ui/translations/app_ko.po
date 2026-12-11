@@ -1567,3 +1567,11 @@ msgstr "전방 안전 시스템 오류: 차량을 점검하세요"
 
 msgid "comma Connect is disabled"
 msgstr "comma Connect가 꺼져 있습니다"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Waiting for bus2 response"
+msgstr "bus2 응답을 기다리는 중입니다."
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "openpilot is available once bus2 recovers"
+msgstr "bus2가 복구되면 openpilot을 사용할 수 있습니다"

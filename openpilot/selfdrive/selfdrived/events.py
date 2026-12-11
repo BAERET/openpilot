@@ -1029,6 +1029,17 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.PERMANENT: NormalPermanentAlert("CAN Controller Fault: Check Connections"),
   },
 
+  # pandad keeps the harness relay open until Panda receives the camera bus (bus 2);
+  # closing it earlier would cut the camera off from the car and latch stock SCC warnings
+  EventName.bus2Waiting: {
+    ET.PERMANENT: Alert(
+      "Waiting for bus2 response",
+      "openpilot is available once bus2 recovers",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.none, .2),
+    ET.NO_ENTRY: NoEntryAlert("Waiting for bus2 response"),
+  },
+
   EventName.stockSccFault: {
     ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Front Safety System Fault"),
     ET.NO_ENTRY: NoEntryAlert("Front Safety System Fault: Check Vehicle"),

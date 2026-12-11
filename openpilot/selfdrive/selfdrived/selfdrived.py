@@ -223,6 +223,11 @@ class SelfdriveD:
       self.events.add(self.startup_event)
       self.startup_event = None
 
+    # pandad holds the relay open until the camera bus answers; shown from the first frame
+    bus2_waiting = any(ps.safetyWaitingForBus2 for ps in self.sm['pandaStates'])
+    if bus2_waiting:
+      self.events.add(EventName.bus2Waiting)
+
     # Don't add any more events if not initialized
     if not self.initialized:
       self.events.add(EventName.selfdriveInitializing)
@@ -407,6 +412,10 @@ class SelfdriveD:
       else:
         safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
         safety_mismatch  = False #carrot
+
+      # the bus 2 wait intentionally leaves the car safety mode unset
+      if bus2_waiting:
+        safety_mismatch = False
 
       # safety mismatch allows some time for pandad to set the safety mode and publish it back from panda
       if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200:

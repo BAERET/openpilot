@@ -265,7 +265,21 @@ void fill_panda_can_state(cereal::PandaState::PandaCanState::Builder &cs, const 
   cs.setCanCoreResetCnt(can_health.can_core_reset_cnt);
 }
 
-std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> &pandas, bool is_onroad, bool spoofing_started) {
+static bus2::Sample make_bus2_sample(const health_t &health, const std::array<can_health_t, PANDA_CAN_CNT> &can_health) {
+  bus2::Sample sample;
+  sample.t = millis_since_boot() / 1000.0;
+  sample.uptime = health.uptime_pkt;
+  sample.harness = health.car_harness_status_pkt;
+  for (uint32_t i = 0; i < 3 && i < PANDA_CAN_CNT; i++) {
+    const can_health_t &c = can_health[i];
+    sample.core[i] = {c.total_rx_cnt, c.total_error_cnt, (bool)c.error_passive, (bool)c.bus_off,
+                      c.receive_error_cnt, c.transmit_error_cnt, c.last_error};
+  }
+  return sample;
+}
+
+std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> &pandas, bool is_onroad, bool spoofing_started,
+                                      bool bus2_waiting, std::optional<bus2::Sample> *bus2_sample) {
   static std::unordered_map<std::string, uint16_t> spi_checksum_counts;
   bool ignition_local = false;
   const uint32_t pandas_cnt = pandas.size();
@@ -363,6 +377,14 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
     auto ps = pss[i];
     fill_panda_state(ps, panda->hw_type, health);
 
+    if (i == 0) {
+      // The internal Panda owns the harness relay that the bus 2 gate holds open.
+      ps.setSafetyWaitingForBus2(bus2_waiting);
+      if (bus2_sample != nullptr) {
+        *bus2_sample = make_bus2_sample(health, panda_can_states[i]);
+      }
+    }
+
     auto cs = std::array{ps.initCanState0(), ps.initCanState1(), ps.initCanState2()};
     for (uint32_t j = 0; j < PANDA_CAN_CNT; j++) {
       fill_panda_can_state(cs[j], panda_can_states[i][j]);
@@ -419,14 +441,15 @@ void send_peripheral_state(Panda *panda, PubMaster *pm) {
   pm->send("peripheralState", msg);
 }
 
-std::optional<bool> process_panda_state(const std::vector<Panda *> &pandas, PubMaster *pm, bool engaged, bool is_onroad, bool spoofing_started) {
+std::optional<bool> process_panda_state(const std::vector<Panda *> &pandas, PubMaster *pm, bool engaged, bool is_onroad, bool spoofing_started,
+                                        bool bus2_waiting, std::optional<bus2::Sample> *bus2_sample) {
   std::vector<std::string> connected_serials;
   connected_serials.reserve(pandas.size());
   for (Panda *panda : pandas) {
     connected_serials.push_back(panda->hw_serial());
   }
 
-  auto ignition_opt = send_panda_states(pm, pandas, is_onroad, spoofing_started);
+  auto ignition_opt = send_panda_states(pm, pandas, is_onroad, spoofing_started, bus2_waiting, bus2_sample);
   if (!ignition_opt) {
     LOGE("Failed to get ignition_opt");
     return std::nullopt;
@@ -586,7 +609,12 @@ void pandad_run(std::vector<Panda *> &pandas) {
       engaged = sm.allAliveAndValid({"selfdriveState"}) && sm["selfdriveState"].getSelfdriveState().getEnabled();
       is_onroad = params.getBool("IsOnroad");
       pandad_is_onroad.store(is_onroad, std::memory_order_relaxed);
-      const auto ignition_opt = process_panda_state(pandas, &pm, engaged, is_onroad, spoofing_started);
+      std::optional<bus2::Sample> bus2_sample;
+      const auto ignition_opt = process_panda_state(pandas, &pm, engaged, is_onroad, spoofing_started,
+                                                    panda_safety.bus2Waiting(), &bus2_sample);
+      if (bus2_sample) {
+        panda_safety.updateBus2(*bus2_sample, is_onroad && ignition_opt.value_or(false));
+      }
       // A vehicle sleep can drop ignition without ending the onroad session.
       // Reset on a known ignition drop, and always preserve offroad cleanup even
       // when a Panda state read fails.
