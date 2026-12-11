@@ -168,6 +168,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     teslaTrafficStopTakeover @131;
     pandaCanFault @132;
     stockSccFault @133;
+    bus2Waiting @134;
 
     soundsUnavailableDEPRECATED @47;
   }
@@ -602,6 +603,8 @@ struct PandaState @0xa7649e2575e4591e {
   controlsAllowedRESERVED1 @38 :Bool;
   controlsAllowedRESERVED2 @39 :Bool;
   wakeOnCan @40 :Bool;
+  # pandad keeps the relay open (car safety mode not applied) until the camera bus is healthy
+  safetyWaitingForBus2 @41 :Bool;
 
   enum FaultStatus {
     none @0;
