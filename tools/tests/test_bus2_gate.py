@@ -39,7 +39,7 @@ struct Feed {
     const int c0 = bus2::core_for_bus(harness, 0), c2 = bus2::core_for_bus(harness, 2);
     rx[c0] += drx0; rx[c2] += drx2; err[c2] += derr2; ep[c2] = ep2;
     Sample s;
-    s.t = t; s.uptime = uptime + (uint32_t)t; s.harness = harness;
+    s.t = t; s.camera_template_t = t; s.uptime = uptime + (uint32_t)t; s.harness = harness;
     for (int i = 0; i < 3; i++) {
       s.core[i].rx = rx[i]; s.core[i].errors = err[i];
       s.core[i].error_passive = ep[i]; s.core[i].bus_off = bo[i];
@@ -109,12 +109,12 @@ static void silent_or_noisy_bus2_is_unhealthy() {
   {
     Monitor m; Feed f;
     for (int i = 0; i < 25; i++) m.update(f.step(0.1, 50, 50, 20), false, nullptr);  // 200 errors/s
-    assert(m.reason() == Reason::ERROR_RATE);
+    assert(m.reason() == Reason::RX_ERRORS);
   }
   {
     Monitor m; Feed f;
-    for (int i = 0; i < 25; i++) m.update(f.step(0.1, 50, 50, 5), false, nullptr);  // 50 errors/s tolerated
-    assert(m.reason() == Reason::OK);
+    for (int i = 0; i < 25; i++) m.update(f.step(0.1, 50, 50, 5), true, nullptr);
+    assert(m.reason() == Reason::RX_ERRORS);  // even below the old 100/s threshold
   }
   {
     Monitor m; Feed f;
@@ -126,6 +126,37 @@ static void silent_or_noisy_bus2_is_unhealthy() {
     for (int i = 0; i < 25; i++) m.update(f.step(0.1, 50, 50), false, nullptr);
     assert(m.reason() == Reason::BUS_OFF);
   }
+}
+
+static void release_requires_fresh_camera_and_panda_data() {
+  Monitor m; Feed f; std::vector<std::string> logs;
+  for (int i = 0; i < 30; i++) {
+    Sample s = f.step(0.1, 50, 50);
+    s.camera_template_t = 0;
+    m.update(s, true, &logs);
+  }
+  assert(m.healthy() && !m.allow_safety(true, f.t, &logs));
+  assert(has(logs, "reason=no_templates"));
+  for (double offset : {-0.2, 0.1}) {
+    Sample s = f.step(0.1, 50, 50);
+    s.camera_template_t += offset;
+    m.update(s, true, nullptr);
+    assert(!m.allow_safety(true, f.t, nullptr));
+  }
+  Sample s = f.step(0.1, 50, 50);
+  s.core[2].rec = 113;
+  m.update(s, true, nullptr);
+  assert(!m.allow_safety(true, f.t, nullptr));
+  m.update(f.step(0.1, 50, 50), true, nullptr);
+  assert(!m.allow_safety(true, f.t + 0.6, nullptr));
+  m.invalidate();
+  assert(!m.allow_safety(true, f.t, nullptr));
+  m.update(f.step(0.1, 50, 50), true, nullptr);
+  assert(!m.allow_safety(true, f.t, nullptr));
+  for (int i = 0; i < 22; i++) m.update(f.step(0.1, 50, 50), true, nullptr);
+  assert(m.allow_safety(true, f.t, nullptr));
+  m.cancel_wait(f.t, nullptr);
+  assert(!m.allow_safety(true, f.t, nullptr));
 }
 
 static void flipped_harness_maps_logical_buses() {
@@ -215,6 +246,7 @@ int main() {
   rlog_like_fault_waits_until_clean_window();
   flicker_during_recovery_keeps_waiting();
   silent_or_noisy_bus2_is_unhealthy();
+  release_requires_fresh_camera_and_panda_data();
   flipped_harness_maps_logical_buses();
   discontinuities_restart_the_window();
   harness_and_requirement();
@@ -243,6 +275,8 @@ def test_gate_scope_is_hyundai_classic_can_only():
   body = body[:body.index("\n}\n")]
   models = set(re.findall(r"SafetyModel::(\w+)", body))
   assert models == {"HYUNDAI", "HYUNDAI_LEGACY"}
+  assert "camera_long = 4U | 8U" in body and "(safety_param & camera_long) == camera_long" in body
+  assert "harness()" not in body  # a transient NC reading cannot bypass a required wait
   # The gate runs before any Panda receives the car safety mode.
   setter = source[source.index("bool PandaSafety::setSafetyMode"):]
   assert setter.index("allow_safety") < setter.index("set_safety_model")

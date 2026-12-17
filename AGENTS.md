@@ -1,5 +1,13 @@
 # Repository memory
 
+- 2026-12-17: Follow-up to the bus 2 wait below. Limit the gate to classic
+  Hyundai/Kia camera SCC with openpilot longitudinal control. Require a clean
+  2 s window, final REC zero, and fresh decoded LKAS11/SCC11/SCC12 on bus 2.
+  Retry late registration, pair SCC11 and SCC12, and keep card parsing while
+  holding actuation during the wait. Offline replay restored host messages.
+  The recorded ECU fault cannot establish warning clearance on hardware.
+  See docs/sorento_bus2_relay_wait.md.
+
 - 2026-12-11: Owner requested a bus 2 wait before closing the harness relay
   (Sorento UM cold-boot camera-bus fault, route 00000619). pandad keeps ELM327
   param1 until the internal Panda's logical bus 2 has 2s continuous health

@@ -322,6 +322,7 @@ struct CarState {
   vehicleNaviLaneCount @139 :UInt8; # estimated number of lanes; 0 unknown
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
+  cameraSccTemplateMonoTime @142 :UInt64; # oldest fresh LKAS11/SCC11/SCC12 template on Hyundai classic camera SCC, 0 until ready
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)

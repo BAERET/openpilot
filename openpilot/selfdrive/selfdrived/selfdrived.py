@@ -413,8 +413,8 @@ class SelfdriveD:
         safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
         safety_mismatch  = False #carrot
 
-      # the bus 2 wait intentionally leaves the car safety mode unset
-      if bus2_waiting:
+      # Only the Panda holding the relay in the expected ELM327 mode is exempt.
+      if pandaState.safetyWaitingForBus2 and pandaState.safetyModel == SafetyModel.elm327 and pandaState.safetyParam == 1:
         safety_mismatch = False
 
       # safety mismatch allows some time for pandad to set the safety mode and publish it back from panda

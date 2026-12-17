@@ -1032,6 +1032,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # pandad keeps the harness relay open until Panda receives the camera bus (bus 2);
   # closing it earlier would cut the camera off from the car and latch stock SCC warnings
   EventName.bus2Waiting: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Waiting for bus2 response"),
     ET.PERMANENT: Alert(
       "Waiting for bus2 response",
       "openpilot is available once bus2 recovers",

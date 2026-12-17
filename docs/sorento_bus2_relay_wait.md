@@ -15,28 +15,49 @@ Panda reinitialization (b95733cc) does not change this. The root cause is still
 open; the evidence points at the Panda-side bus 2 path (harness box camera pins,
 OBD-C cable pair, 3X receptacle or transceiver 3), not the car or camera.
 
+## Late recovery
+
+The original wait could finish long after the startup checks at ControlsReady
+counts 104 and 105. SCC12 was already registered through the AEB read path,
+while SCC11 and LKAS11 could remain absent for the entire session. In the
+Hyundai forwarding hook, an accepted SCC12 transmission suppresses forwarding
+of SCC11, SCC12 and SCC14 for 400 ms. Repeated SCC12 alone could therefore
+leave the car without SCC11. This is a plausible cause of the persistent
+warning. The logs alone cannot establish the ECU's response to a different
+sequence of transmissions.
+
 ## Behaviour
 
 `selfdrive/pandad/bus2_gate.h` + `PandaSafety::setSafetyMode()`:
 
-- Applies when `CarParams.safetyConfigs[0]` is `hyundai` or `hyundaiLegacy` and the
-  internal Panda reports a connected harness (unknown harness also waits).
-  CAN-FD Hyundai and other brands are unchanged.
+- Applies to `hyundai` or `hyundaiLegacy` in `CarParams.safetyConfigs[0]` with
+  both LONG and CAMERA_SCC set. Missing or unknown harness status holds the
+  gate. CAN-FD, radar SCC, stock longitudinal control and other brands skip it.
 - Before any Panda receives the car safety mode, the logical bus 2 of the internal
   Panda must be healthy for a continuous 2 s window of 10 Hz samples: never error
   passive or bus off, bus 2 and bus 0 receive counters rising every sample, and
-  bus 2 errors below 100/s. A sample gap over 0.5 s, Panda uptime going back,
-  a counter reset or a harness change restarts the window.
+  no increase in bus 2 errors. The final bus 2 REC must be zero. A missing
+  health read, a gap over 0.5 s, Panda uptime going back, a counter reset or
+  a harness change restarts the window.
+- card keeps parsing during the wait. It retries discovery of LKAS11, SCC11
+  and SCC12 on logical bus 2 even after startup. SCC13 and SCC14 are optional.
+  An address sighting or a zero-initialized dictionary cannot authorize release.
+  pandad requires an updated, valid carState whose `cameraSccTemplateMonoTime`
+  (oldest of the three full decoded frames, boot clock in ns) is at most 150 ms
+  old. A healthy bus can therefore still be waiting with `reason=no_templates`.
 - Until then the Pandas stay in ELM327 param 1: relay open, stock camera path,
-  no openpilot actuation. There is no timeout; the wait ends when bus 2 is healthy
-  or onroad/ignition ends. The gate only delays the transition; Panda safety
-  hooks, forwarding and firmware are unchanged.
+  no openpilot actuation. The wait has no timeout. It ends on release or when
+  onroad/ignition ends. Panda safety hooks, forwarding and firmware are unchanged.
+- card skips controller application while the wait flag is set. After release
+  the controller generates SCC11 and SCC12 as a pair and suppresses active
+  steering while ACC reports a fault, including requests from AlwaysLateral.
+  LKAS11 can carry an inactive steering request. Fault indications remain visible.
 - Logical buses are mapped from physical cores by harness orientation
   (`canState0/1/2` are physical; a flipped harness swaps 0 and 2).
 - `pandaStates[0].safetyWaitingForBus2` is published while holding. selfdrived adds
   `bus2Waiting` (PERMANENT, priority MID, above the CAN error alerts the same fault
-  raises; NO_ENTRY on engage) from the first frame, and ignores only the expected
-  safety-model mismatch while waiting. Korean text: "bus2 응답을 기다리는 중입니다." /
+  raises, NO_ENTRY and IMMEDIATE_DISABLE) from the first frame, and ignores only
+  the waiting Panda's expected ELM327 param 1 mismatch. Korean text "bus2 응답을 기다리는 중입니다." /
   "bus2가 복구되면 openpilot을 사용할 수 있습니다".
 
 What it cannot do: if bus 2 fails after the relay has closed, the camera frames are
@@ -72,7 +93,13 @@ view; the gate's decision also needs the 2 s window.
 
 ## Validation
 
-Native C++ gate tests (g++/clang++, `-Wshadow -Wformat=2 -Werror`), debug helper
-tests, selfdrived alert/translation/wiring tests, pandad build with project flags and
-clang `-Wshadow`, synthetic rlog and live-publisher smoke runs of both tools. No Panda,
-vehicle installation or road validation.
+The recovery change was checked with native C++ gate tests, focused Python tests
+and offline replay of three recorded starts. With delayed camera recovery, the
+original 40 s comparison interval contained 2,000 host SCC12 messages, zero
+SCC11 and zero LKAS11. The updated controller produced 2,000 of each SCC message
+and 4,000 LKAS11 in the same interval. The two restart cases retained these rates.
+
+The input traces include the original relay switch and recorded ACC faults.
+Replaying them verifies host message generation and the gate decision on those
+inputs. The updated pandad still needs a device build and hardware validation of
+relay timing, accepted CAN traffic and the vehicle warning.

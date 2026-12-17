@@ -6,8 +6,6 @@ Panda's can_set_orientation() and pandad's bus2_gate.h.
 """
 from dataclasses import dataclass
 
-MAX_ERROR_RATE = 100.0  # errors/s, same threshold as pandad's bus2 gate
-
 
 def core_for_bus(harness: str, bus: int) -> int:
   if harness == 'flipped' and bus in (0, 2):
@@ -47,8 +45,10 @@ def classify(b0: BusSample, b2: BusSample, prev_b0: BusSample | None, prev_b2: B
     return 'error_passive'
   if prev_b0 is None or prev_b2 is None or dt <= 0:
     return 'no_data'
-  if rate(b2.errors, prev_b2.errors, dt) >= MAX_ERROR_RATE:
-    return 'error_rate'
+  if b2.errors < prev_b2.errors or b0.rx < prev_b0.rx or b2.rx < prev_b2.rx:
+    return 'no_data'
+  if b2.errors > prev_b2.errors or b2.rec:
+    return 'rx_errors'
   b0_rx = b0.rx > prev_b0.rx
   b2_rx = b2.rx > prev_b2.rx
   if not b0_rx and not b2_rx:

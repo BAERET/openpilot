@@ -2,6 +2,7 @@
 import ast
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_alert_definition():
   alerts = EVENTS[EventName.bus2Waiting]
-  assert set(alerts) == {ET.PERMANENT, ET.NO_ENTRY}
+  assert set(alerts) == {ET.PERMANENT, ET.NO_ENTRY, ET.IMMEDIATE_DISABLE}
   permanent = alerts[ET.PERMANENT]
   assert isinstance(permanent, Alert)
   assert permanent.alert_text_1 == "Waiting for bus2 response"
@@ -68,9 +69,46 @@ def test_event_added_before_initialization_gate():
 
 
 def test_wait_suppresses_only_safety_mismatch():
-  source = ast.unparse(ast.Module(body=update_events_body(), type_ignores=[]))
-  loop = source[source.index("for i, pandaState in enumerate(self.sm['pandaStates'])"):]
-  loop = loop[:loop.index("EventName.controlsMismatch")]
-  suppress = loop.index("if bus2_waiting:\n        safety_mismatch = False")
-  # Rx-check failures and the mismatch counter still raise controlsMismatch.
-  assert suppress < loop.index("pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200")
+  from openpilot.cereal import car
+  model = car.CarParams.SafetyModel
+  loop = next(n for n in update_events_body() if isinstance(n, ast.For) and "pandaState" in ast.unparse(n.target))
+  code = compile(ast.Module(body=[loop], type_ignores=[]), "<panda mismatch>", "exec")
+
+  class Services(dict):
+    frame = 2000
+
+  def mismatch(*pandas, counter=0):
+    cp = car.CarParams(safetyConfigs=[{"safetyModel": "hyundai", "safetyParam": 12} for _ in pandas])
+    sd = SimpleNamespace(sm=Services(pandaStates=pandas), events=set(), CP=cp, mismatch_counter=counter)
+    exec(code, {"self": sd, "log": log, "EventName": EventName, "SafetyModel": model, "DT_CTRL": .01, "bus2_waiting": True})
+    return EventName.controlsMismatch in sd.events
+
+  ps = log.PandaState(safetyWaitingForBus2=True, safetyModel="elm327", safetyParam=1)
+  assert not mismatch(ps)
+  assert mismatch(ps, counter=200)
+  assert mismatch(ps, log.PandaState(safetyModel="toyota"))
+  ps.safetyRxChecksInvalid = True
+  assert mismatch(ps)
+  ps.safetyRxChecksInvalid = False
+  ps.safetyParam = 0
+  assert mismatch(ps)
+  ps.safetyModel = "toyota"
+  assert mismatch(ps)
+
+
+def test_card_wait_allows_initialization_but_skips_actuation():
+  from opendbc.car import structs
+  tree = ast.parse((ROOT.parent / "car/card.py").read_text(encoding="utf8"))
+  method = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
+  # Run the actual card boundary without importing the device messaging stack.
+  scope = {"structs": structs, "car": structs}
+  exec(compile(ast.Module(body=[method], type_ignores=[]), "<card>", "exec"), scope)
+  ps = log.PandaState(safetyWaitingForBus2=True)
+  calls = []
+  ci = SimpleNamespace(init=lambda cp: calls.append("init"))
+  params = SimpleNamespace(put_bool_nonblocking=lambda key, value: calls.append((key, value)))
+  card = SimpleNamespace(initialized_prev=False, CI=ci, CP=None, can_callbacks=(), params=params,
+                         sm={"pandaStates": [ps]}, last_actuators_output=structs.CarControl.Actuators(torqueOutputCan=5))
+  scope["controls_update"](card, None, None)
+  assert calls == ["init", ("ControlsReady", True)]
+  assert card.last_actuators_output.torqueOutputCan == 0

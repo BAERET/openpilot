@@ -15,6 +15,7 @@ public:
   void configureSafetyMode(bool is_onroad);
   // Feed the internal Panda's health for the bus 2 relay gate and telemetry.
   void updateBus2(const bus2::Sample &sample, bool is_onroad);
+  void invalidateBus2() { bus2_.invalidate(); }
   bool bus2Waiting() const { return bus2_.waiting(); }
 
 private:

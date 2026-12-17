@@ -73,7 +73,7 @@ def test_short_fca_fault_is_not_accumulated_forever_but_recurring_fault_is():
   assert not m.scc_fault
 
 
-@pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault'])
+@pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault', 'bus2Waiting'])
 def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)
   events = Events([event])

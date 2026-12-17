@@ -23,7 +23,7 @@ namespace bus2 {
 
 constexpr double WINDOW_S = 2.0;          // healthy evidence required before closing the relay
 constexpr double MAX_SAMPLE_GAP_S = 0.5;  // older evidence is not continuous
-constexpr double MAX_ERROR_RATE = 100.0;  // errors/s, same threshold as selfdrived's CAN fault monitor
+constexpr double MAX_TEMPLATE_AGE_S = 0.15;  // oldest of LKAS11/SCC11/SCC12, host boot clock
 constexpr double WAIT_LOG_INTERVAL_S = 10.0;
 constexpr double TRANSITION_LOG_INTERVAL_S = 1.0;
 constexpr size_t MAX_SAMPLES = 64;
@@ -54,6 +54,7 @@ inline int core_for_bus(uint8_t harness, int bus) {
 
 struct Sample {
   double t = 0.0;       // host monotonic seconds
+  double camera_template_t = 0.0;  // zero when card has no complete, valid camera input
   uint32_t uptime = 0;  // Panda uptime seconds
   uint8_t harness = HARNESS_NOT_CONNECTED;
   CoreHealth core[3];
@@ -67,7 +68,8 @@ enum class Reason : uint8_t {
   NO_HARNESS,
   ERROR_PASSIVE,
   BUS_OFF,
-  ERROR_RATE,
+  RX_ERRORS,
+  NO_TEMPLATES,
   NO_RX_BUS2,
   NO_RX_BUS0,     // car bus itself idle: bus 2 cannot be compared against it
 };
@@ -79,7 +81,8 @@ inline const char *reason_name(Reason r) {
     case Reason::NO_HARNESS: return "no_harness";
     case Reason::ERROR_PASSIVE: return "error_passive";
     case Reason::BUS_OFF: return "bus_off";
-    case Reason::ERROR_RATE: return "error_rate";
+    case Reason::RX_ERRORS: return "rx_errors";
+    case Reason::NO_TEMPLATES: return "no_templates";
     case Reason::NO_RX_BUS2: return "no_rx_bus2";
     case Reason::NO_RX_BUS0: return "no_rx_bus0";
   }
@@ -92,7 +95,7 @@ public:
   void update(const Sample &s, bool onroad, std::vector<std::string> *logs) {
     if (!samples_.empty()) {
       const Sample &last = samples_.back();
-      const bool discontinuous = (s.t <= last.t) || (s.t - last.t > MAX_SAMPLE_GAP_S) ||
+      const bool discontinuous = (onroad != onroad_) || (s.t <= last.t) || (s.t - last.t > MAX_SAMPLE_GAP_S) ||
                                  (s.uptime < last.uptime) || (s.harness != last.harness) ||
                                  counters_went_back(last, s);
       if (discontinuous) {
@@ -134,7 +137,8 @@ public:
       finish_wait(t, "not required", logs);
       return true;
     }
-    if (reason_ == Reason::OK) {
+    const Reason current = release_reason(t);
+    if (current == Reason::OK) {
       finish_wait(t, "released", logs);
       return true;
     }
@@ -143,18 +147,24 @@ public:
       wait_start_t_ = t;
       last_wait_log_t_ = t;
       emit(logs, "bus2_wait: holding car safety mode, relay stays open reason=%s %s",
-           reason_name(reason_), snapshot().c_str());
+           reason_name(current), snapshot().c_str());
     } else if (t - last_wait_log_t_ >= WAIT_LOG_INTERVAL_S) {
       last_wait_log_t_ = t;
       emit(logs, "bus2_wait: still waiting %.0fs reason=%s %s",
-           t - wait_start_t_, reason_name(reason_), snapshot().c_str());
+           t - wait_start_t_, reason_name(current), snapshot().c_str());
     }
     return false;
+  }
+
+  void invalidate() {
+    samples_.clear();
+    reason_ = Reason::NO_DATA;
   }
 
   // Leaving onroad cancels a pending wait; the next onroad session starts over.
   void cancel_wait(double t, std::vector<std::string> *logs) {
     finish_wait(t, "abandoned (offroad)", logs);
+    invalidate();
   }
 
   bool waiting() const { return waiting_; }
@@ -185,6 +195,15 @@ public:
   }
 
 private:
+  Reason release_reason(double t) const {
+    if (reason_ != Reason::OK) return reason_;
+    const Sample &last = samples_.back();
+    if (!onroad_ || t < last.t || t - last.t > MAX_SAMPLE_GAP_S) return Reason::NO_DATA;
+    if (last.camera_template_t <= 0.0 || last.camera_template_t > t ||
+        t - last.camera_template_t > MAX_TEMPLATE_AGE_S) return Reason::NO_TEMPLATES;
+    return Reason::OK;
+  }
+
   static bool counters_went_back(const Sample &a, const Sample &b) {
     for (int i = 0; i < 3; i++) {
       if (b.core[i].rx < a.core[i].rx || b.core[i].errors < a.core[i].errors) {
@@ -196,15 +215,15 @@ private:
 
   Reason evaluate() const {
     const Sample &last = samples_.back();
-    if (last.harness == HARNESS_NOT_CONNECTED) return Reason::NO_HARNESS;
+    if (last.harness != HARNESS_NORMAL && last.harness != HARNESS_FLIPPED) return Reason::NO_HARNESS;
     for (const Sample &s : samples_) {
       if (s.bus(2).bus_off) return Reason::BUS_OFF;
       if (s.bus(2).error_passive) return Reason::ERROR_PASSIVE;
     }
     if (samples_.size() < 2 || (last.t - samples_.front().t) < WINDOW_S - 1e-6) return Reason::NO_DATA;
 
-    const double dt = last.t - samples_.front().t;
-    if ((last.bus(2).errors - samples_.front().bus(2).errors) / dt >= MAX_ERROR_RATE) return Reason::ERROR_RATE;
+    // An average below 100 errors/s still admitted a recovering receiver at REC=113.
+    if (last.bus(2).rec != 0 || last.bus(2).errors != samples_.front().bus(2).errors) return Reason::RX_ERRORS;
     for (size_t i = 1; i < samples_.size(); i++) {
       if (samples_[i].bus(0).rx <= samples_[i - 1].bus(0).rx) return Reason::NO_RX_BUS0;
       if (samples_[i].bus(2).rx <= samples_[i - 1].bus(2).rx) return Reason::NO_RX_BUS2;

@@ -380,7 +380,7 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
     if (i == 0) {
       // The internal Panda owns the harness relay that the bus 2 gate holds open.
       ps.setSafetyWaitingForBus2(bus2_waiting);
-      if (bus2_sample != nullptr) {
+      if (bus2_sample != nullptr && panda->comms_healthy()) {
         *bus2_sample = make_bus2_sample(health, panda_can_states[i]);
       }
     }
@@ -589,7 +589,7 @@ void pandad_run(std::vector<Panda *> &pandas) {
 
   Params params;
   RateKeeper rk("pandad", 100);
-  SubMaster sm({"selfdriveState"});
+  SubMaster sm({"selfdriveState", "carState"});
   PubMaster pm({"pandaStates", "peripheralState"});
   PandaSafety panda_safety(pandas);
   Panda *peripheral_panda = pandas[0];
@@ -613,7 +613,12 @@ void pandad_run(std::vector<Panda *> &pandas) {
       const auto ignition_opt = process_panda_state(pandas, &pm, engaged, is_onroad, spoofing_started,
                                                     panda_safety.bus2Waiting(), &bus2_sample);
       if (bus2_sample) {
+        if (sm.updated("carState") && sm.allAliveAndValid({"carState"})) {
+          bus2_sample->camera_template_t = sm["carState"].getCarState().getCameraSccTemplateMonoTime() * 1e-9;
+        }
         panda_safety.updateBus2(*bus2_sample, is_onroad && ignition_opt.value_or(false));
+      } else {
+        panda_safety.invalidateBus2();
       }
       // A vehicle sleep can drop ignition without ending the onroad session.
       // Reset on a known ignition drop, and always preserve offroad cleanup even

@@ -14,7 +14,7 @@ import json
 from openpilot.selfdrive.debug.bus2_health import bus_sample, classify, fmt_bus
 from openpilot.tools.lib.logreader import LogReader
 
-BAD = {'bus_off', 'error_passive', 'error_rate', 'no_rx_bus2'}
+BAD = {'bus_off', 'error_passive', 'rx_errors', 'no_rx_bus2'}
 NON_CAR_SAFETY = {'silent', 'noOutput', 'elm327', 'allOutput'}
 LOG_KEYWORDS = ('bus2_', 'setting safety model', 'safety_can_transition', 'heartbeat', 'CAN NACK',
                 'Finished FW query', 'CarParams')

@@ -8,12 +8,13 @@ namespace {
 // Hyundai/Kia classic-CAN cars with a camera harness: closing the relay while
 // Panda cannot receive bus 2 drops LKAS11/SCC11/SCC12/FCA11 from the car bus and
 // latches stock SCC/FCA warnings until the next ignition cycle. CAN-FD Hyundai
-// and other brands are not validated for this gate and keep their behaviour.
-// Without any health sample the harness is unknown, so the gate stays closed.
-bool bus2_gate_required(cereal::CarParams::SafetyModel safety_model, const bus2::Monitor &monitor) {
+// and radar-based cars must not wait after CI.init may have disabled an ECU.
+bool bus2_gate_required(cereal::CarParams::SafetyModel safety_model, uint16_t safety_param) {
   const bool hyundai_classic = (safety_model == cereal::CarParams::SafetyModel::HYUNDAI) ||
                                (safety_model == cereal::CarParams::SafetyModel::HYUNDAI_LEGACY);
-  return hyundai_classic && (!monitor.has_samples() || monitor.harness() != bus2::HARNESS_NOT_CONNECTED);
+  // HyundaiSafetyFlags.LONG and CAMERA_SCC, as consumed by safety_hyundai_common.h.
+  constexpr uint16_t camera_long = 4U | 8U;
+  return hyundai_classic && (safety_param & camera_long) == camera_long;
 }
 
 }  // namespace
@@ -100,7 +101,7 @@ bool PandaSafety::setSafetyMode(const std::string &params_string) {
   // Keep every Panda in its current relay-open mode until the internal Panda's
   // camera bus is healthy. Retried at the caller's 10 Hz cadence.
   if (safety_configs.size() > 0) {
-    const bool required = bus2_gate_required(safety_configs[0].getSafetyModel(), bus2_);
+    const bool required = bus2_gate_required(safety_configs[0].getSafetyModel(), safety_configs[0].getSafetyParam());
     std::vector<std::string> lines;
     const bool allowed = bus2_.allow_safety(required, millis_since_boot() / 1000.0, &lines);
     logBus2(lines);
