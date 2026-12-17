@@ -404,6 +404,12 @@ class Car:
       # signal pandad to switch to car safety mode
       self.params.put_bool_nonblocking("ControlsReady", True)
 
+    # Keep parsing CAN in state_update while the stock camera owns the bus.
+    # Do not build a steering ramp or flood ELM327 with rejected control frames.
+    if any(ps.safetyWaitingForBus2 for ps in self.sm['pandaStates']):
+      self.last_actuators_output = structs.CarControl.Actuators()
+      return
+
     if self.sm.all_alive(['carControl']):
       # Guard the final application boundary, including a queued pre-reboot CC.
       impact_reboot = self.params.get_bool("ImpactDashcamReboot")

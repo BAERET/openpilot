@@ -347,6 +347,14 @@ class CarController(CarControllerBase):
   def update(self, CC, CS, now_nanos):
     self.runtime_timing.reset()
 
+    # AlwaysLateral can request steering while the vehicle reports a latched
+    # cruise fault. Keep the classic camera-SCC controller inactive in that case.
+    if (self.CP.flags & HyundaiFlags.CAMERA_SCC and not self.CP.flags & HyundaiFlags.CANFD and
+        self.CP.openpilotLongitudinalControl and (CS.out.accFaulted or CS.lkas11 is None) and CC.latActive):
+      CC = CC.as_builder()
+      CC.latActive = False
+      CC = CC.as_reader()
+
     if not self.steering_template_ready and self.CP.flags & HyundaiFlags.CANFD and self.CP.flags & HyundaiFlags.CAMERA_SCC:
       template = CS.lfa_alt if self.CP.flags & HyundaiFlags.ANGLE_CONTROL else CS.lfa
       self.steering_template_ready = template is not None

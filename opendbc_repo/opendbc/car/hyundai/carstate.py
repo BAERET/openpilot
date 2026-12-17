@@ -218,7 +218,12 @@ CANFD_CAMERA_TX_MESSAGES = (
   ("ADRV_0x1ea", "adrv_0x1ea", 122), ("ADRV_0x160", "adrv_0x160", 122),
   ("CCNC_0x162", "ccnc_0x162", 122),
 )
-CANFD_CAMERA_FIRST_FRAME_MAX_AGE_NS = 150_000_000
+CLASSIC_CAMERA_TX_MESSAGES = (
+  ("LKAS11", "lkas11", 104),
+  ("SCC11", "scc11", 105), ("SCC12", "scc12", 105),
+)
+CLASSIC_CAMERA_OPTIONAL_MESSAGES = (("SCC13", "scc13", 105), ("SCC14", "scc14", 105))
+CAMERA_FIRST_FRAME_MAX_AGE_NS = 150_000_000
 TRAILER_DISCONNECT_GRACE_FRAMES = int(5.0 / DT_CTRL)
 EV_MODE_STATUS_TIMEOUT_NS = 500_000_000
 LEGACY_LFA_BUTTON_ADDR = 0x391
@@ -671,11 +676,19 @@ class CarState(CarStateBase):
         self.camera_scc_hint = True
         self.op_params.put_bool_nonblocking("HyundaiCameraSccHint", True)
 
-  def _discover_canfd_camera_tx_messages(self, parser):
+  @staticmethod
+  def _camera_template_timestamp(parser, msg):
+    timestamp = CarState._vehicle_navi_message_timestamp(parser, msg.name)
+    if (timestamp > 0 and 0 <= parser._last_update_nanos - timestamp <= CAMERA_FIRST_FRAME_MAX_AGE_NS and
+        len(parser.dat.get(msg.address, b"")) == msg.size):
+      return timestamp
+    return 0
+
+  def _discover_camera_tx_messages(self, parser, messages):
     # Startup CAN interruptions must not permanently disable host copies.
     # Keep the original earliest registration time, but retry missing messages
     # throughout the session. Absent variants must not add CAN validity checks.
-    for name, attr, ready_count in CANFD_CAMERA_TX_MESSAGES:
+    for name, attr, ready_count in messages:
       if self.controls_ready_count < ready_count or getattr(self, attr) is not None:
         continue
       msg = parser.dbc.name_to_msg.get(name)
@@ -683,20 +696,30 @@ class CarState(CarStateBase):
         continue
       if msg.address not in parser.addresses:
         parser._add_message(name)
+      if not self.CP.flags & HyundaiFlags.CANFD:
+        # The live dictionary must not be overwritten by a truncated frame later.
+        parser.message_states[msg.address].enforce_size = True
 
       # _add_message creates a zero-filled dictionary. Do not expose it to TX;
       # wait for a real frame accepted by the existing CRC/counter checks.
-      timestamp = self._vehicle_navi_message_timestamp(parser, name)
-      age = parser._last_update_nanos - timestamp
-      if (timestamp > 0 and 0 <= age <= CANFD_CAMERA_FIRST_FRAME_MAX_AGE_NS and
-          len(parser.dat.get(msg.address, b"")) == msg.size):
+      if self._camera_template_timestamp(parser, msg):
         setattr(self, attr, parser.vl[name])
-        carlog.info(f"CAN-FD camera TX template ready: {name} bus={parser.bus} ready_count={self.controls_ready_count}")
+        carlog.info(f"Camera TX template ready: {name} bus={parser.bus} ready_count={self.controls_ready_count}")
+
+  def _camera_scc_template_time(self, parser):
+    # A fresh SCC12 alone is insufficient: sending it suppresses stock SCC11 forwarding too.
+    oldest = parser._last_update_nanos
+    for name, attr, _ in CLASSIC_CAMERA_TX_MESSAGES:
+      if getattr(self, attr) is None:
+        return 0
+      oldest = min(oldest, self._camera_template_timestamp(parser, parser.dbc.name_to_msg[name]))
+    return oldest
 
   def monitor_fingerprint(self, can_parsers, canfd):
     # Keep observing after startup fingerprint registration has finished.
     # Reading seen_addresses does not register extra CAN validity checks.
     self._update_camera_scc_hint(can_parsers[Bus.cam], canfd)
+    classic_camera_long = not canfd and self.CP.flags & HyundaiFlags.CAMERA_SCC and self.CP.openpilotLongitudinalControl
     if self.controls_ready_count <= READY_COUNT_OK:
       if Params().get_bool("ControlsReady"):
         self.controls_ready_count += 1
@@ -744,9 +767,10 @@ class CarState(CarStateBase):
         if self.controls_ready_count == 104:
           if not add_and_cache(self.cp_cam, "FCA11", "fca11"):
             add_and_cache(self.cp, "FCA11", "fca11")
-          add_and_cache(self.cp_cam, "LKAS11", "lkas11")
+          if not classic_camera_long:
+            add_and_cache(self.cp_cam, "LKAS11", "lkas11")
           add_and_cache(self.cp, "CLU11", "clu11")
-        elif self.controls_ready_count == 105:
+        elif self.controls_ready_count == 105 and not classic_camera_long:
           cp_cruise = self.cp_cam if self.CP.flags & HyundaiFlags.CAMERA_SCC else self.cp
           scc_messages_expected = not self.CP.openpilotLongitudinalControl or self.CP.flags & HyundaiFlags.CAMERA_SCC
           if scc_messages_expected:
@@ -821,7 +845,12 @@ class CarState(CarStateBase):
           add_and_cache(self.cp, "TRAILER_STATUS", "trailer_status", ignore_counter = True)
 
     if canfd and self.CP.flags & HyundaiFlags.CANFD:
-      self._discover_canfd_camera_tx_messages(can_parsers[Bus.cam])
+      self._discover_camera_tx_messages(can_parsers[Bus.cam], CANFD_CAMERA_TX_MESSAGES)
+    elif classic_camera_long:
+      # ControlsReady can precede camera-bus recovery by minutes. Keep discovering
+      # real bus 2 frames after the one-shot fingerprint window has closed.
+      self._discover_camera_tx_messages(can_parsers[Bus.cam], CLASSIC_CAMERA_TX_MESSAGES)
+      self._discover_camera_tx_messages(can_parsers[Bus.cam], CLASSIC_CAMERA_OPTIONAL_MESSAGES)
 
 
 
@@ -838,6 +867,8 @@ class CarState(CarStateBase):
 
     ret = structs.CarState()
     cp_cruise = cp_cam if self.CP.flags & HyundaiFlags.CAMERA_SCC else cp
+    if self.CP.flags & HyundaiFlags.CAMERA_SCC and self.CP.openpilotLongitudinalControl:
+      ret.cameraSccTemplateMonoTime = self._camera_scc_template_time(cp_cam)
     self.is_metric = cp.vl["CLU11"]["CF_Clu_SPEED_UNIT"] == 0
     speed_conv = CV.KPH_TO_MS if self.is_metric else CV.MPH_TO_MS
 

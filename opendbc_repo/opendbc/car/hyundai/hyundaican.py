@@ -171,7 +171,10 @@ def create_lfahda_mfc(packer, CC, blinking_signal):
   return packer.make_can_msg("LFAHDA_MFC", 0, values)
 
 def create_acc_commands_scc(packer, enabled, accel, jerk, idx, hud_control, set_speed, stopping, long_override, suppress_casper_ev_fca, CS, soft_hold_mode):
-  from opendbc.car.hyundai.carcontroller import HyundaiJerk
+  # Panda uses the last SCC12 TX time to block forwarding of the whole SCC group.
+  # Leave stock forwarding alone until we can replace both messages together.
+  if CS.scc11 is None or CS.scc12 is None:
+    return []
   cruise_available = CS.out.cruiseState.available
   if CS.paddle_button_prev > 0:
     cruise_available = False

@@ -1527,3 +1527,11 @@ msgstr "请重启设备以应用更新"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "Park safely before rebooting your device"
 msgstr "请安全停车后再重启设备"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "Waiting for bus2 response"
+msgstr "正在等待 bus2 响应"
+
+#: openpilot/selfdrive/selfdrived/events.py
+msgid "openpilot is available once bus2 recovers"
+msgstr "bus2 恢复后即可使用 openpilot"

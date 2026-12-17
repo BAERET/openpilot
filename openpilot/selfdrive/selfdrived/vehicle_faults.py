@@ -113,5 +113,5 @@ class VehicleFaultMonitor:
 
 def inhibit_faulted_controls(control, events):
   """AlwaysLateral must not bypass a confirmed vehicle-controller failure."""
-  if any(str(event.name) in ('pandaCanFault', 'stockSccFault') for event in events):
+  if any(str(event.name) in ('pandaCanFault', 'stockSccFault', 'bus2Waiting') for event in events):
     control.enabled = control.latActive = control.longActive = False
