@@ -85,6 +85,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEERING_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  CLU11_CRUISE_BUTTONS = 1024
   CANFD_CLUSTER_DIRECT_TX = 2048
   CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
   PEDAL_INTERCEPTOR = 8192
@@ -153,6 +154,7 @@ class HyundaiFlags(IntFlag):
   CC_ONLY_CAR = 2 ** 31
 
 class HyundaiExtFlags(IntFlag):
+  NAVI_LIMIT_DISPLAY = 2 ** 1  # Classic CAN, 4-byte LFAHDA_MFC + camera SCC11 + Navi_HU
   NAVI_CLUSTER = 2 ** 2
   HAS_LFAHDA = 2 ** 4
   CANFD_GEARS_NONE = 2 ** 6
@@ -167,6 +169,7 @@ class HyundaiExtFlags(IntFlag):
   BOSCH_RADAR = 2 ** 17  # passive Bosch MRRevo14F 0x601-0x612 receive provider (see BOSCH_MRREVO14F_CAR)
   BOSCH_RADAR_BUS1 = 2 ** 18  # Observed receive src=1; otherwise use LKAS camera CAN (src=2)
   CANFD_INDICATOR_HOLD = 2 ** 19  # Observed camera ADRV_0x1EA/DLC32 for an external indicator hold
+  CANFD_ALT_BLINKER_STALKS = 2 ** 20  # ECAN 0x417/DLC8 lever, selected instead of 0x3C1/DLC8
 
 class Footnote(Enum):
   CANFD = CarFootnote(
@@ -740,6 +743,14 @@ class CAR(Platforms):
     [HyundaiCarDocs("Genesis GV80 2023", "All", car_parts=CarParts.common([CarHarness.hyundai_m]))],
     CarSpecs(mass=2258, wheelbase=2.95, steerRatio=14.14),
     flags=HyundaiFlags.RADAR_SCC,
+  )
+  GENESIS_GV80_PE = HyundaiCanFDPlatformConfig(
+    # 2027MY KOR facelift (JX1 PE, ccIC, CAN FD, HDA2, 0x0CB angle steering).
+    # Camera/radar firmware distinguishes PE from GV80. The ADAS ECU
+    # (0x730) is queried separately as a logging-only ECU.
+    [HyundaiCarDocs("Genesis GV80 PE (with HDA II) 2027", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_p]))],
+    GENESIS_GV80.specs,
+    flags=HyundaiFlags.ANGLE_CONTROL,
   )
   GENESIS_GV70_EV_1ST_GEN = HyundaiCanFDPlatformConfig(
     [HyundaiCarDocs("Genesis GV70 EV 2020-2023", "All", car_parts=CarParts.common([CarHarness.hyundai_m]))],

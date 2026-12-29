@@ -293,7 +293,7 @@ struct CarState {
   tbtRightRearBlocked @111 :Bool = true; # OEM right BSD warning or invalid/stale BSD; no corner-distance veto; manual admission unchanged
   laneLineInfoMonoTime @112 :UInt64; # exact OEM lane type/colour CAN observation; zero means unknown, manual indicator only
   teslaTrafficControl @113 :TeslaTrafficControl;
-  stockSccFault @114 :Bool; # original Casper FCA failure, before outgoing fault suppression
+  stockSccFault @114 :Bool; # Casper SCC12 controller fault (older logs used raw FCA11 here)
   cruiseCancelState @115 :Bool; # Carrot cruise CANCEL latch, cleared by SET/RES or +/-.
   # joongyu01: was @113..@117 before carrot-wip took @113 (2026-11-08), @114 (2026-11-09) and @115 (2026-11-10); logs from older merges decode these shifted
   naviTunnel @116 :Bool; # 0x4A3 TunnelExist in a tunnel the stock navigation announced as no-lane-change (0x162 SIGNS 16; TunnelLaneChangeHold)
@@ -322,7 +322,21 @@ struct CarState {
   vehicleNaviLaneCount @139 :UInt8; # estimated number of lanes; 0 unknown
   vehicleNaviExitPoints @140 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @141 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
-  cameraSccTemplateMonoTime @142 :UInt64; # oldest fresh LKAS11/SCC11/SCC12 template on Hyundai classic camera SCC, 0 until ready
+  stockSccNoLeadRecovery @142 :Bool; # legacy Casper no-target recovery, retained for older logs
+  stockSccNoLeadInterruption @143 :Bool; # legacy Casper no-target interruption
+  stockFcaFault @144 :Bool; # original FCA11 status / failure, before TX processing
+  stockFcaFaultConfirmed @145 :Bool; # persistent FCA failure or explicit AEB failure
+  stockSccLeadUnavailable @146 :Bool; # sustained or repeated loss of SCC11 data
+  stockSccLeadFrozen @147 :Bool; # fresh SCC11 frames with implausibly frozen object data
+  stockSccLeadInvalid @148 :Bool; # raw SCC11 interruption; blocks recovery only, never trips a fault alone
+  parallaxAutoState @149 :UInt8; # 0 idle, 1 section, 2 off, 3 crossing, 4 curve, 5 stopped lead, 6 ready. Does not engage cruise.
+  parallaxCrossingTrackId @150 :Int32 = -1; # radar identity bound at the stopped red light, or -1 for no lead
+  teslaWheelLaneEvent @151 :Int64; # signed boot ns: negative left, positive right; 0 absent
+  kickLaneRequest @152 :UInt8; # 0 none, 1/2 explicit left/right remote tap, 3 admitted right TBT
+  kickLaneRequestMonoTime @153 :UInt64; # monotonic ns, last matching submitted output
+  kickIndicatorMask @154 :UInt8; # persisted isolation only, never steering permission
+  kickIndicatorMaskMonoTime @155 :UInt64;
+  cameraSccTemplateMonoTime @156 :UInt64; # oldest fresh LKAS11/SCC11/SCC12 template on Hyundai classic camera SCC, 0 until ready
 
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
@@ -549,6 +563,7 @@ struct CarControl {
     jerk @9: Float32;  # m/s^3
     aTarget @10: Float32;  # m/s^2
     stopObjectActive @11 :Bool; # synthetic signal-stop object included in the generated SCC packet
+    parallaxActive @12 :Bool; # this command already used the Carrot Cruise policy
 
     enum LongControlState @0xe40f3a917d908282{
       off @0;

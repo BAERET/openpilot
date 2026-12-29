@@ -1,4 +1,5 @@
 import errno
+import zlib
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -8,6 +9,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'third_party/jetlink'))
 from jetlink import protocol as P, request_chunks as C
 from jetlink.transport.base import LinkError, LinkTimeout, Message, StreamTransport
+
+
+def test_receiver_checksum_matches_zlib_for_all_tails_and_fallback(monkeypatch):
+  import ctypes
+  data = bytearray(range(256)) * 2048
+  def unavailable(*args):
+    raise OSError()
+
+  for force_fallback in (False, True):
+    if force_fallback:
+      monkeypatch.setattr(ctypes, 'CDLL', unavailable)
+    checksum = C.Receiver().checksum
+    for n in [*range(1, 65), C.DATA_BYTES, 427380, 492916]:
+      assert checksum(data[:n]) == zlib.crc32(data[:n])
 
 
 def envelopes(raw, seq=7, kind=P.Msg.INFER_REQ):
@@ -243,6 +258,33 @@ def test_native_packet_builder_is_byte_exact_with_actual_stream_serializer(size,
   parts = (memoryview(source)[:3], memoryview(source)[3:])
   wire = Wire(); C.send(wire.send, kind, 987654, parts)
   assert C.packets(kind, 987654, parts) == wire.packets
+  assert C.packet_batch(kind, 987654, parts) == b''.join(wire.packets)
+
+
+@pytest.mark.parametrize('quantum', [8192, 32768])
+@pytest.mark.parametrize('size', [1, 32720, 32721, 65440, 458996, 492920, 560801, 1048576])
+def test_batch_matches_original_aio_boundaries(quantum, size):
+  from jetlink.transport.request_writer import Writer
+
+  submissions = []
+  def record(context, data, size, lengths, count, timeout):
+    assert size == len(data) == sum(lengths) and count == len(lengths)
+    submissions.append((data, tuple(lengths), timeout))
+    return 0
+
+  writer = object.__new__(Writer)
+  writer.lib = NS(jetlink_writer_send=record)
+  writer.context, writer.quantum = 1, quantum
+  args = (P.Msg.INFER_REQ, 123, (bytes(size),))
+  writer.send(C.packets(*args), .1)
+  writer.send_batch(C.packet_batch(*args), .1)
+  assert submissions[0] == submissions[1]
+  for bad in (b'', bytes(34 * 32768 + 1), bytearray(10)):
+    with pytest.raises(ValueError):
+      writer.send_batch(bad, .1)
+  writer.context = None
+  with pytest.raises(RuntimeError):
+    writer.send_batch(b'closed', .1)
 
 
 @pytest.mark.skipif(sys.platform != 'linux', reason='FunctionFS completion integration')

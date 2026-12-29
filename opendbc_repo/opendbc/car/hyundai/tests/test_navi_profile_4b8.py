@@ -9,7 +9,7 @@ from opendbc.car.hyundai import carstate, hyundaicanfd
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
 
 
-@pytest.fixture(params=[CAR.GENESIS_GV80, CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV4, CAR.KIA_PV5])
+@pytest.fixture(params=[CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE, CAR.HYUNDAI_IONIQ_5, CAR.KIA_EV4, CAR.KIA_PV5])
 def navi(request, monkeypatch):
   params = Mock()
   params.get_int.return_value = 0
@@ -167,3 +167,16 @@ def test_alternate_camera_keeps_pv5_current_warning_requirement(navi, warning):
   ret = output(state, parsers, speed=50., warning=warning)
   assert ret.vehicleNaviActive == (warning or not state.canfd_wrapped_navi)
   assert state.vehicleNaviCameraTarget == (100. if ret.vehicleNaviActive else None)
+
+
+def test_hda_snapshot_is_shared_only_within_one_update(navi, monkeypatch):
+  state, parsers = navi()
+  state.navi_turn = Mock()
+  state.navi_turn.update.return_value = None
+  hda = Mock(side_effect=[(2, 1, True), (0, 0, False)])
+  monkeypatch.setattr(state, '_vehicle_navi_hda_state', hda)
+  for frame, fresh in enumerate((True, False), 1):
+    receive(state, parsers, float(frame))
+    output(state, parsers)
+    assert hda.call_count == frame
+    assert state.navi_turn.update.call_args.kwargs['hda_fresh'] is fresh

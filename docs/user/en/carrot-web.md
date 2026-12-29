@@ -21,6 +21,21 @@ Select the white carrot icon on the device to show a large QR code for its curre
 
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
+<a id="web-version"></a>
+## Choosing and recovering Carrot Web
+
+Modern is the default. To change versions, open Settings → Display → Brightness & View → Carrot Web Version. The first update that includes this change switches both Carrot Web and Onroad Graphics to Modern (`1`) once. Later updates preserve each selection. Reboot while parked after changing either setting. Reconnect on the same private network using the current device IP and port 7000. Modern prefers Wi-Fi and also supports wired connections. The on-device driving view has a separate setting.
+
+Use **Drive** for live video and the HUD, **Logs** for playback, analysis and transfers, and **Settings** to change preferences. **System** includes updates, models, backup and restore, diagnostics and device settings. **Terminal** also has `Support` for an external helper.
+
+For AR overlays, select `0` and reboot. If the new service fails to start, the device attempts to return to the previous interface. Check the current device address and network if you cannot connect.
+
+- **Vision display mode:** the button on the Drive page selects `Fit`, `Default` or `Fill`. It resizes only the camera picture and the drawing on the road. Speed and other text stay the same.
+- **Remote support:** starting `Support` in Terminal sends the address and PIN to the Carrot support channel. The first start downloads the connection program (about 38 MB). Five wrong PINs block access until support is started again. Commands of the helper do not run while every Carrot Web page is closed.
+- **Recovery page:** port 6999 starts early in the boot, separately from 7000, and stays available when a build fails. With Modern selected it opens the new recovery page, or the existing one if that cannot start. It has a terminal, `Git`, tmux logs, rebuild, reboot, `CWP Push` and `Support`. Git actions that change files are refused during a build.
+
+The following sections describe the Legacy interface available for recovery.
+
 ## Pages at a glance
 
 Navigation may appear as a left rail on a wide display or a bottom bar on a portrait phone.
@@ -157,6 +172,24 @@ notice for physical validation limits of each installation path.
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 
+### Bluetooth connections and the OBD2 dongle
+
+In **Tools → Bluetooth** (Bluetooth connections) choose a use for each device: a Bluetooth remote or the OBD2 dongle.
+
+- Plug a Bluetooth ELM327 dongle into the OBD port and close the phone app. The dongle accepts one device at a time.
+- Stationary with cruise off, scan and press `Use as OBD2 dongle`. A BLE dongle needs no pairing.
+  A dongle that asked your phone for a PIN uses `Use as OBD2 dongle (PIN pairing)`.
+- Choosing the dongle turns OBD logging on; there is no separate setting. `Not used` or `Delete` turns it off.
+- It connects only while driving. With the ignition off it releases the dongle so the phone app can connect again.
+- Values are logged as `obdData` and only displayed. They are never used for vehicle control.
+- C4 side column: on EVs pack voltage, power, BMS limit, battery temperature and the tires; on other cars the tires only.
+  While connected, the first tap names each value for 5 seconds.
+- The Carrot Web drive view tire badge prefers the dongle's values and falls back to the car's TPMS after 5 seconds without data.
+- **Tools → OBD diagnostics (beta)** only **reads**: live values, cell voltages, ECU data, OBD standard values, trouble codes
+  and module identification. It never clears trouble codes or sends write requests.
+
+The EV values were checked on an Ioniq 5 PE. Other cars read the OBD standard (Mode 01) only, not yet verified on a car.
+
 ### Git Commands
 
 - `git pull`: fetch and integrate new commits for the current branch.
@@ -214,9 +247,9 @@ The newest files appear first with name, saved time, and size. Select a row to p
 
 ## Terminal page
 
-Terminal connects to the device's `carrot-terminal` tmux session. It provides reconnect, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys.
+Terminal connects to the device's `carrot-terminal` tmux session. It provides copy, paste, clear display, `Ctrl+C`, arrows, Tab, and other mobile-friendly helper keys. It connects again by itself after you visit another menu or app. After `Detach` or `End session`, it stays disconnected until you press `Reconnect`.
 
-Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. If disconnected, try `Reconnect` first. `Clear` only clears the visible terminal display; it does not delete device files.
+Terminal commands run immediately on the device and can have a much wider impact than prepared Tools actions. Do not enter a command you do not understand. `Clear` only clears the visible terminal display; it does not delete device files.
 
 ### Remote support
 
@@ -230,6 +263,29 @@ Terminal commands run immediately on the device and can have a much wider impact
 6. Select `Stop` as soon as support is complete.
 
 Use `Allow all` or an unlimited session only if you understand the risk and will monitor the entire session. Never post the link or PIN in a public channel.
+
+<a id="external-data"></a>
+
+## Reading car data from another program
+
+The new Carrot Web sends car data to other programs on the same network over WebSocket. It is read-only, and nothing is read while no program is connected. Programs written for the earlier Carrot Web keep their addresses and formats.
+
+| Address | Content |
+|---|---|
+| `ws://device-IP:7000/api/v1/data?services=carState,deviceState` | For new programs. Sends each whole message as JSON. |
+| `http://device-IP:7000/api/v1/data/services` | Available service names and their highest rate per second |
+| `ws://device-IP:7000/ws/compact_state?services=…` | The earlier compact format (`carrot-state-v1`) |
+| `ws://device-IP:7000/ws/raw/carState` | Original cereal messages of one service |
+| `ws://device-IP:7000/ws/raw_multiplex?services=…` | Original cereal messages of several services |
+| `ws://device-IP:7000/ws/camera/road` | H.264 video of the road camera while something already encodes it |
+
+- On the new address, add `&format=raw` for the original cereal messages, or `&hz=5` for at most five messages a second from each service.
+- In JSON, unknown numbers are `null` and 64-bit integers are strings. A slow program skips older values and gets the newest one.
+- Services in every format: `carState`, `controlsState`, `deviceState`, `peripheralState`, `carrotMan`, `selfdriveState`, `gpsLocationExternal`, `longitudinalPlan`, `modelV2`, `liveCalibration`, `roadCameraState`, `lateralPlan`, `radarState`, `carControl`, `liveDelay`, `liveTorqueParameters`, `liveParameters`, `liveTracks`, `cameraOdometry`, `livePose`, `carrotNavi`, `obdData`
+- Services in every format but the compact one: `navInstructionCarrot`, `wideRoadCameraState`, `accelerometer`, `gyroscope`, `gpsLocation`, `carOutput`, `onroadEvents`, `driverAssistance`, `driverMonitoringState`, `drivingModelData`, `navInstruction`, `navRoute`, `pandaStates`, `uiDebug`
+- Up to 16 connections at a time. Identifiers such as the VIN, the cabin camera and sound are never sent.
+- Web pages of other sites cannot connect. Only programs that send no `Origin`, `Cookie` or `Sec-Fetch-*` header can. The `WebSocket` built into Node.js sends one, so use the `ws` package there.
+- The data includes location and driving state. Use it only on a network you trust.
 
 ## Connection and display troubleshooting
 
@@ -251,17 +307,28 @@ If only video is missing, check whether another browser owns the stream, whether
 - [Cruise and Following Gap](cruise-gap.md)
 - [Radar Tracks and Corner Radar](radar.md)
 
-### External driving model selection (`carrot-wip`)
+### Driving model selection (`carrot-wip`)
 
-In Tools, choose N16 Nav, Flip Flop, Light speed or Light speed 2 under **External driving model**. The choice saves automatically.
-The choice applies to both eGPU and Jetson; the internal model stays fixed at CD210.
+In Tools, open **Change model**. Internal and external choices save separately.
+Choose CD210 (default), Scarab or K-model Nav for use without external hardware or after a disconnect.
+Park and restart comma for an internal change. Scarab and K-model Nav compile on first use. If preparation fails, CD210 runs for that boot.
+The optional CD210 signal observer is unavailable on Scarab and K-model Nav.
+
+The shared eGPU and Jetson choices are N16 Nav (default), Flip Flop, Light speed, Light speed 2, Springbock and Springbock NOO v8.
+
+When either Springbock option is selected or in use, the model dialog displays [Parallax](cruise-gap.md) cautions. Expand the version line to review V4.4.4 camera processing and highway lane centering. The model can drift on highways and may fail to stop for pedestrians. The version shown comes from the software installed on comma.
+
+A USB connection alone does not guarantee a compatible Jetson runtime. The internal model stays in use if the profiles do not match. The new v8 runtime can serve standard Springbock + Parallax at the same version without running v8 route corrections. Switching from the standard runtime to v8 requires its dedicated files. Park, switch off the ignition, connect to the internet and update and restart both devices.
+
+**⚠ Caution · Springbock NOO v8** is experimental. It requires a Jetson Orin Nano Super with Carrot boot updates, L4T 36.4.7 and TensorRT 10.3.0. Navigation inputs may change steering. Road performance is unverified. Cancel the warning to keep your previous choice. An eGPU runs standard Springbock with this selection.
+
 Saving does not switch a running model. With ignition off and internet available, reboot
 both comma and Jetson to download, verify, and apply the choice. A new Jetson model also
 needs engine preparation. The eGPU downloads the official precompiled PKL without
 recompiling the driving model itself.
 
 `NOO supported` identifies models accepting route images and navigation inputs. Currently
-N16 supports these inputs; Flip Flop, Light speed and Light speed 2 do not. This label does not establish current
+external N16 Nav, Springbock NOO v8 on Jetson and internal K-model Nav support these inputs. This label does not establish current
 route validity or driving performance. MD v3 has been retired from the list. Flip Flop uses
 the official ONNX replaced on 2026-10-24; its hash differs from the historical MD v3 ONNX.
 

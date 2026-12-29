@@ -149,6 +149,7 @@ class CarInterface(CarInterfaceBase):
         cfgs.insert(0, get_safety_config(structs.CarParams.SafetyModel.noOutput))
       ret.safetyConfigs = cfgs
       from opendbc.car.hyundai.spas import kick_compatible
+      from opendbc.car.hyundai.stalks import stalk_address, ALT_STALK
       # Select by the observed protocol and harness, never the model name.
       # Runtime CRC/counter/driver checks still precede each new Kick request.
       kick = kick_compatible(fingerprint, CAN.ECAN, ret.flags & HyundaiFlags.CAMERA_SCC) and params.get_bool("CanfdBlinkerKick")
@@ -160,6 +161,8 @@ class CarInterface(CarInterfaceBase):
       if kick:
         # panda admits the Kick ids only with this flag; read at fingerprint time, so it applies from the next onroad start
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_BLINKER_KICK.value
+        if stalk_address(fingerprint, CAN.ECAN) == ALT_STALK:
+          ret.extFlags |= HyundaiExtFlags.CANFD_ALT_BLINKER_STALKS.value
 
 
       if ret.flags & HyundaiFlags.CANFD_HDA2:
@@ -255,11 +258,19 @@ class CarInterface(CarInterfaceBase):
       if 1348 in fingerprint[0]:
         ret.extFlags |= HyundaiExtFlags.NAVI_CLUSTER.value
         print("$$$$ NaviCluster = True")
+      # The same 0x485 address also exists with a different 8-byte layout.
+      # Do not change SEND_LFA or enable new messages for this display option.
+      if (ret.openpilotLongitudinalControl and ret.flags & HyundaiFlags.CAMERA_SCC and
+          fingerprint[0].get(0x544) == 8 and fingerprint[2].get(0x420) == 8 and
+          fingerprint[2].get(0x485) == 4 and params.get_int("NaviLimitDisplay") == 1):
+        ret.extFlags |= HyundaiExtFlags.NAVI_LIMIT_DISPLAY.value
       if 1157 in fingerprint[0] or 1157 in fingerprint[2]:
         ret.extFlags |= HyundaiExtFlags.HAS_LFAHDA.value
         print("$$$$ HasLFAHDA")
-      if 1007 in fingerprint[0]:
-        print("#### cruiseButtonAlt")
+      # CN7 also broadcasts 0x3EF, but its physical cruise switches are on CLU11.
+      # Select one source at startup for both CarState and Panda, even if 0x3EF arrives late.
+      if candidate == CAR.HYUNDAI_ELANTRA_2021 and fingerprint[0].get(0x4F1) == 4:
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS.value
 
     print(f"$$$$ enableBsm = {ret.enableBsm}")
 
@@ -304,8 +315,6 @@ class CarInterface(CarInterfaceBase):
 
   @staticmethod
   def init(CP, can_recv, can_send):
-
-    Params().put_int('LongitudinalPersonalityMax', 4)
 
     params = Params()
     bosch_passive = bool(CP.extFlags & HyundaiExtFlags.BOSCH_RADAR) and params.get_int("EnableRadarTracks") > 0

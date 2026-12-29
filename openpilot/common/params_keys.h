@@ -181,6 +181,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ShowDateTime", {PERSISTENT, INT, "1"}},
     {"ShowLaneInfo", {PERSISTENT, INT, "1"}},
     {"ShowRadarInfo", {PERSISTENT, INT, "1"}},
+    {"ParallaxHorn", {PERSISTENT, BOOL, "0"}},  // Preserve the inactive V4.1.3 preference.
     {"ShowDeviceState", {PERSISTENT, INT, "1"}},
     {"ShowTpms", {PERSISTENT, INT, "1"}},
     {"ShowPathMode", {PERSISTENT, INT, "9"}},
@@ -193,6 +194,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TimezoneSource", {PERSISTENT, STRING, ""}},              // 타임존 출처 우선순위 추적 ("app" > "wifi" > "gps")
     {"CarrotTireTrajectory", {PERSISTENT, INT, "0"}},
     {"ShowCustomBrightness", {PERSISTENT, INT, "100"}},
+    {"CarrotUiRenderer", {PERSISTENT, INT, "1"}},
+    {"CarrotWebMode", {PERSISTENT, INT, "1"}},
     {"ShowModelView", {PERSISTENT, INT, "0"}},
     {"ShowCameraWithCluster", {PERSISTENT, INT, "0"}},
     {"ClusterHud", {PERSISTENT, INT, "0"}},
@@ -221,6 +224,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoCruiseControl", {PERSISTENT, INT, "0"}},
     {"SoftHoldOnCancel", {PERSISTENT, BOOL, "0"}},
     {"CruiseEcoControl", {PERSISTENT, INT, "2"}},
+    {"CarrotCruiseSteeringMode", {PERSISTENT, INT, "0"}},
+    {"CarrotCruiseMode", {PERSISTENT, INT, "0"}},
+    {"ParallaxLaneAssist", {PERSISTENT, BOOL, "1"}},
     {"CarrotCruiseDecel", {PERSISTENT, INT, "-1"}},
     {"CruiseCoastingPercent", {PERSISTENT, INT, "0"}},
     {"CarrotCruiseAtcDecel", {PERSISTENT, INT, "-1"}},
@@ -244,7 +250,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoTurnControlSpeedTurn", {PERSISTENT, INT, "20"}},
     {"AutoTurnControlTurnEnd", {PERSISTENT, INT, "6"}},
     {"AutoTurnMapChange", {PERSISTENT, INT, "0"}},
-    {"AtcPreLaneChange", {PERSISTENT, BOOL, "0"}},
     {"UseHiPass", {PERSISTENT, BOOL, "0"}},
 
     {"AutoNaviSpeedCtrlEnd", {PERSISTENT, INT, "7"}},
@@ -260,7 +265,6 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"VehicleNaviJunctionAssist", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviRouteDrive", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcSeparateSettings", {PERSISTENT, BOOL, "0"}},
-    {"VehicleNaviAtcPreLaneChange", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviAtcMode", {PERSISTENT, INT, "0"}},
     {"VehicleNaviAtcTurnSpeed", {PERSISTENT, INT, "20"}},
     {"VehicleNaviAtcHighwaySpeed", {PERSISTENT, INT, "0"}},
@@ -293,6 +297,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"StoppingAccel", {PERSISTENT, INT, "-50"}},
     {"CruiseButtonMode", {PERSISTENT, INT, "0"}},
     {"CancelButtonMode", {PERSISTENT, INT, "0"}},
+    {"ModeLimiterSync", {PERSISTENT, INT, "0"}},
     {"LfaButtonMode", {PERSISTENT, INT, "0"}},
     {"CruiseButtonTest1", {PERSISTENT, INT, "8"}},
     {"CruiseButtonTest2", {PERSISTENT, INT, "30"}},
@@ -312,6 +317,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MyDrivingModeAuto", {PERSISTENT, INT, "0"}},
     {"TrafficLightDetectMode", {PERSISTENT, INT, "2"}},
     {"SignalAssistMode", {PERSISTENT, INT, "0"}},
+    {"ModelVSignalDecel", {PERSISTENT, BOOL, "0"}},
     {"LeadBrakeLights", {PERSISTENT, BOOL, "0"}},
 
     {"SteerActuatorDelay", {PERSISTENT, INT, "0"}},
@@ -339,6 +345,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"RadarTrackFlip", {PERSISTENT, BOOL, "0"}},
     {"RadarLatFactor", {PERSISTENT, INT, "0"}},
     {"EnableCornerRadar", {PERSISTENT, INT, "0"}},
+    {"ObdBleAddress", {PERSISTENT, STRING}},  // BLE ELM327 the user picked on the Carrot Web Bluetooth page; set = obdd runs onroad, empty = OBD off
 
     {"EnableRadarTracksResult", {PERSISTENT | CLEAR_ON_MANAGER_START, INT}},
     {"CanParserResult", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, STRING}},
@@ -379,6 +386,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TrafficStopDistanceAdjust", {PERSISTENT, INT, "-150"}},
 
     {"HapticFeedbackWhenSpeedCamera", {PERSISTENT, INT, "0"}},
+    {"NaviLimitDisplay", {PERSISTENT, INT, "0"}},
     {"UseLaneLineSpeed", {PERSISTENT, INT, "0"}},
     {"UseLaneLineCurveSpeed", {PERSISTENT, INT, "0"}},
 
@@ -421,6 +429,18 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
     {"TeslaAutoTurnSignals", {PERSISTENT, BOOL, "0"}},
     {"TeslaAutoSpeedLimit", {PERSISTENT, BOOL, "0"}},
+    {"TeslaSpeedSync", {PERSISTENT, BOOL, "0"}},
+    {"TeslaDashSpeed", {PERSISTENT, BOOL, "0"}},
+    {"TeslaWheelHoldAction", {PERSISTENT, INT, "0"}},
+    {"TeslaWheelLeftTap", {PERSISTENT, INT, "0"}},
+    {"TeslaWheelRightTap", {PERSISTENT, INT, "0"}},
+    {"TeslaWheelLeftHold", {PERSISTENT, INT, "0"}},
+    {"TeslaWheelRightHold", {PERSISTENT, INT, "0"}},
+    {"TeslaStalkHalfTap", {PERSISTENT, INT, "0"}},
+    {"TeslaStalkFullTap", {PERSISTENT, INT, "0"}},
+    {"TeslaBlindspotAlert", {PERSISTENT, INT, "0"}},
+    {"TeslaBlindspotMuteStopped", {PERSISTENT, BOOL, "0"}},
+    {"TeslaStalkHoldAction", {PERSISTENT, INT, "0"}},
     {"TeslaCanTrafficStop", {PERSISTENT, BOOL, "0"}},
     {"TeslaManualLaneSignals", {PERSISTENT, BOOL, "0"}},
     {"TeslaModelDesireSignals", {PERSISTENT, BOOL, "0"}},
@@ -457,6 +477,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
 
     {"CommaPedalEnabled", {PERSISTENT, INT, "0"}},
     {"HardwareC3xLite", {PERSISTENT, INT, "0"}},
+    {"JetlinkTransport", {PERSISTENT, INT, "0"}},
     {"ShareData", {PERSISTENT, INT, "0"}},
     {"OnnxBsdEnabled", {PERSISTENT, INT, "0"}},
     {"OnnxLaneThreshold", {PERSISTENT, INT, "25"}},

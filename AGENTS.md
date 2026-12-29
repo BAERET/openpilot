@@ -1,25 +1,104 @@
 # Repository memory
 
-- 2026-12-17: Follow-up to the bus 2 wait below. Limit the gate to classic
-  Hyundai/Kia camera SCC with openpilot longitudinal control. Require a clean
-  2 s window, final REC zero, and fresh decoded LKAS11/SCC11/SCC12 on bus 2.
-  Retry late registration, pair SCC11 and SCC12, and keep card parsing while
-  holding actuation during the wait. Offline replay restored host messages.
-  The recorded ECU fault cannot establish warning clearance on hardware.
-  See docs/sorento_bus2_relay_wait.md.
+## Public update log
 
-- 2026-12-11: Owner requested a bus 2 wait before closing the harness relay
-  (Sorento UM cold-boot camera-bus fault, route 00000619). pandad keeps ELM327
-  param1 until the internal Panda's logical bus 2 has 2s continuous health
-  (no EP/BO, bus0+bus2 rx rising each sample, bus2 errors<100/s); only for
-  hyundai/hyundaiLegacy with a connected or unknown harness, no timeout, firmware
-  and safety hooks unchanged. canState0/1/2 are physical cores: map logical bus
-  by harness orientation. pandaStates.safetyWaitingForBus2 @41 drives selfdrived
-  bus2Waiting @134 (PERMANENT MID, "bus2 응답을 기다리는 중입니다.") and masks only the
-  expected safety mismatch. bus2_health/bus2_wait pandad warnings log onroad
-  Panda uptime, first-healthy time and rate-limited transitions; debug tools
-  bus2_monitor/bus2_timeline. Native/Python tests and pandad build pass; no
-  Panda, vehicle or road validation. See docs/sorento_bus2_relay_wait.md.
+- Before publishing to `carrot-wip`, review the release against the last public version. For substantial user-facing changes, update the root `CHANGELOG.md` in the same release. Keep the README link working.
+- Write in Korean, newest first, using the public release date in Korea. Group related commits into one short heading with a brief explanation of what users will notice. Mention affected devices, prerequisites, changed defaults or buttons, required restarts and experimental status when relevant. Link to an existing guide for details.
+- Include major features, important behavior changes, significant compatibility changes and fixes that materially affect users. Skip routine tuning, minor UI edits, refactors, tests, packaging bumps, repeated version pins and internal work. If nothing qualifies, leave the log unchanged.
+- Check each entry against the public diff. Exclude private vehicle experiments and unpublished features. Distinguish offline models from versions users can run. Never auto-post to Discord as part of this rule.
+
+## Project notes
+
+- 2026-12-18: Restore only the manual right lane indication's 2.5 m clearance
+  from right boundary to road edge at samples 0/4/8. Check at request time,
+  preserving intent and active holds. Full approach gating lost 12 requests
+  versus 5 with this check. Fixed-input replay of 527 segments/68 routes:
+  native 471->466, delayed 470->465, external 472->467. Suppresses owner
+  12a1/4+0.86 curb case. Video confirms a lost right-turn-lane entry at
+  11f5/8+24.29 (2.32 m), and four manual starts delayed 0.30..0.65 s.
+  Not all video available, no closed-loop or physical lamp proof. No vehicle
+  writes. Private .analysis/scratch/2026-12-18-indicator-edge.
+
+- 2026-12-13: Owner wants route slowing 1–2 s earlier, ATC lane change and
+  indicator cancellation on countersteer, and external-only bump control when
+  connected. Extend route response by up to 2 s, using at most half of the
+  approach distance before the existing plateau. Same-input replay of two
+  fast approaches crosses ego speed 1.25/1.41 s earlier. Match executing ATC
+  direction to driver torque or explicit fork cancellation even after the
+  live cue drops. With one frame of input skew, recorded-input replay retains
+  97 right requests after cancellation before the fix and zero after it.
+  All 321 bump selections carry external SDI 22, no stock fallback. Preserve
+  existing source policy. Desktop checks 1160 and Wiki tests 25 pass. No
+  post-change driving or physical lamp validation. Private evidence in work/dec13.
+
+- 2026-12-12 evening: Owner reports late route braking in three uploaded segments
+  and authorizes fix/commit/push. All use afc25184a. First turn has route58.7->48.8
+  while a released-pedal gas floor holds65; route overrides now last only while
+  accelerator is held. Other source policies remain. Second compact turn is
+  flattened by80m support; add centred40m circumcircle with30..45deg chord-angle
+  fade and real endpoint support. Keep gentle-kink treatment, spatial2s-bounded
+  response, factor/floor, passed-bend release and camera/bump/CAN calculations.
+  Same-input replay changes right-turn TBT13m46.7->26.5kph; not road validation.
+  Five reproductions fail before fix;682 related desktop checks and25 Wiki tests
+  pass. Preserve vehicle SPI experiments; this turn requests push, not deployment.
+  Private evidence: new-chat/work/route-late-20261212.
+
+- 2026-12-12: Owner replaces fixed5s route lookahead with speed-gap-dependent
+  response and requests commit/push to carrot-wip. Centre 80m curvature estimates
+  at their middle support point; use original future heading changes to release
+  passed bends. Trimmed first40m retain conservative one-sided estimates. Apply
+  MapTurnSpeedFactor/floor to physical targets before approach planning. Invert
+  d=(u²-target²)/(2a)+u*T, T=clip((vEgo-target)/a,0,2s), lower-bound by target;
+  use every intervening constraint. No camera/bump/CAN policy or MPC changes.
+  Recorded-input replay is not a prediction of changed driving or road validation.
+  Preserve the existing SPI vehicle experiments; no vehicle deployment requested
+  in this turn. Private evidence: new-chat/work/route-speed-20261212.
+
+- 2026-12-11: Owner explicitly approves PR622 removal of freeway/city pre-lane
+  preparation and automatic left ATC admission, including both settings. Keep
+  manual/assistant lane changes, right ATC dashed admission, recent-solid hold,
+  earlier-exit and OEM BSD vetoes. Integrate Mapbox token trimming, empty404,
+  gzip MVT and externalRouteActive gating; valid arrival instructions retain
+  priority over stock TBT even below1m. Add end/stale priority-release checks.
+  Submitted gzip path fails four regressions: truncated/corrupt streams escape
+  OSError handling and decoded/multimember payloads bypass1MiB bound. Use bounded
+  GzipFile reading and normalize decode errors, never caching failed payloads.
+  Related desktop914 checks pass/9 skips, final changed tests100 pass. This is
+  automated validation, not road validation; retain route-speed and SPI work.
+
+- 2026-12-11: Carnival2e2 has Kick enabled but no ECAN0 0x3C1/8; SPAS CRCs
+  are valid, safetyParam188 lacks Kick and no indicator frames are submitted.
+  Inspect93 uploaded segments;25 contain lamps. ECAN0 0x417/8 is independent
+  lever input: byte5 bits2/4 left/right, byte7 bits0/2 detents, CRC8 poly1D
+  init0 xor30.7674 observed frames pass; short releases precede lamp tails,
+  held levers persist, hazards alone stay neutral. Counter repeats while idle.
+  Bind 0x3C1 or0x417 at fingerprint time, prefer3C1, no runtime substitution
+  or model allowlist. Keep SPAS/harness checks, neutral recovery, freshness,
+  exclusive output and driver priority. Alternate lever fields are published
+  only from the verified Kick observer. No new TX address or Panda firmware
+  change.26 monotonic-time-aligned log replays/155094 states recognize12left/
+  16right presses and admit a synthetic tap on latest neutral inputs; not
+  closed-loop or physical lamp validation.1270 desktop checks/2native skips,
+  25Wiki pass; APRK/Panda tests require Linux CI. Private evidence under
+  .analysis/scratch/2026-12-11-carnival-bt. No vehicle changes.
+
+- 2026-12-11: Owner authorizes route-turn algorithm replacement, including
+  acceleration after curve exit. Replace time_wait with distance-domain v²
+  backward braking, retaining separate5s preview and downstream factor/floor.
+  Cache route XY/cumulative distance; sample bounded300..800m with NumPy,
+  display300m. Fix first-long-segment negative interpolation; retain progressive
+  nearest-leg matching. Circumcircle plus legacy conservative curvature bound,
+  absolute heading variation protects U-turns. Relax only concentrated small
+  kinks with160m forward support,10..20deg fade and at most half curvature;
+  sustained arcs/S-bends are not flattened by signed cancellation. Trimming
+  travelled points cannot change the forward-only decision. Short endpoints
+  use supported spans, never extrapolation; passed curves do not hold speed.
+  This supersedes the earlier instruction to retain the old backward profile.
+  Desktop605 and parked C4 604 checks pass; native headless HUD draw excluded,
+  retained in CI. Four recorded routes/1139 windows keep87 sharp-window limits;
+  received sparse gentle kink95->149kph is a calculated candidate, not road
+  ground truth. Native replay is faster, not closed-loop validation. Private
+  evidence: new-chat/work/route-quality-20261211. No production vehicle install.
 
 - 2026-12-11: Owner requests about5s earlier navigation-polyline turn slowing,
   fixed for now, without a new setting or camera/bump changes. Keep the existing
@@ -4347,6 +4426,25 @@
   inspect at least one expected service value. When calculating segment-relative time, use the
   first message of the analyzed service (for example `can` or `carState`) rather than `initData`,
   whose boot-time timestamp can make later segments appear cumulatively longer.
+
+# Carrot Web setting descriptions
+
+- Apply these rules to every new or edited setting, including detail rows, device
+  settings and Web settings. Update Korean, English and Simplified Chinese together.
+  Keep the meaning, option numbers, units, limitations and warnings consistent.
+- Start with what changes. Use short lines and one value per line for modes
+  (for example, `0: 사용 안 함`, `0: Off`, `0: 关闭`). Use compact Korean endings
+  such as 함, 됨, 끔 and 필요. Use short, natural English and Chinese equivalents.
+- Keep essential safety limits, prerequisites and restart requirements visible.
+  Omit implementation history, protocol details, repeated ranges and explanations
+  of other controls. Keep additional technical detail in the expandable guide.
+- Link directly related controls instead of repeating their instructions. In
+  `openpilot/selfdrive/carrot_settings.json`, list their exact parameter names in
+  `related` on the source item. Use the filtered catalog and localized titles,
+  skip unavailable controls, and open a child through its parent detail screen.
+  A link must only navigate, never change a value.
+- Check all three descriptions and link targets in the settings schema tests.
+  Verify navigation for changed links in Carrot Web, including narrow screens.
 
 # User documentation policy
 

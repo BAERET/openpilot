@@ -180,6 +180,12 @@ class Alert:
 EmptyAlert = Alert("" , "", AlertStatus.normal, AlertSize.none, Priority.LOWEST,
                    VisualAlert.none, AudibleAlert.none, 0)
 
+TeslaBlindspotAlert = Alert("Car Detected in Blindspot", "", AlertStatus.userPrompt, AlertSize.small,
+                            Priority.LOWER, VisualAlert.none, AudibleAlert.prompt, .1)
+TeslaBlindspotAlert.alert_type = "teslaBlindspot/advisory"
+TeslaBlindspotAlert.event_type = "teslaBlindspot"
+
+
 class NoEntryAlert(Alert):
   def __init__(self, alert_text_2: str,
                alert_text_1: str = tr_noop("openpilot Unavailable"),
@@ -1042,9 +1048,27 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
 
   EventName.stockSccFault: {
-    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Front Safety System Fault"),
-    ET.NO_ENTRY: NoEntryAlert("Front Safety System Fault: Check Vehicle"),
-    ET.PERMANENT: NormalPermanentAlert("Front Safety System Fault: Check Vehicle"),
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Controller Fault"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Controller Fault"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Controller Fault"),
+  },
+
+  EventName.stockSccLeadFrozen: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Lead Data Frozen"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Lead Data Frozen"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Lead Data Frozen"),
+  },
+
+  EventName.stockSccLeadUnavailable: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("SCC Lead Data Unavailable"),
+    ET.NO_ENTRY: NoEntryAlert("SCC Lead Data Unavailable"),
+    ET.PERMANENT: NormalPermanentAlert("SCC Lead Data Unavailable"),
+  },
+
+  EventName.stockFcaFault: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("Forward Collision-Avoidance Fault"),
+    ET.NO_ENTRY: NoEntryAlert("Forward Collision-Avoidance Fault"),
+    ET.PERMANENT: NormalPermanentAlert("Forward Collision-Avoidance Fault"),
   },
 
   EventName.controlsMismatch: {

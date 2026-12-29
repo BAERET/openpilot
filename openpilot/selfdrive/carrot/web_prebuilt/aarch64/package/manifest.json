@@ -1,0 +1,335 @@
+{
+  "kind": "native-read-only",
+  "cereal": {
+    "abi": 7,
+    "header_sha256": "ef4901f914cdc48ca8ae223aea508e8797a3d921df2b070f20fd854a5db44046",
+    "services_sha256": "26dad294f3735b1cf8b9edc64aac77dde817236490a47ffda2be4cd6ab48ae3a",
+    "schemas": {
+      "openpilot/cereal/log.capnp": {
+        "sha256": "411650c24c5fa9706e34b974dcc512b0040dbbf49d648c39944283389c3f8d1e",
+        "imports": [
+          "/include/c++.capnp",
+          "/car.capnp",
+          "deprecated.capnp",
+          "custom.capnp"
+        ]
+      },
+      "openpilot/cereal/deprecated.capnp": {
+        "sha256": "65079ff035a29c4c267d07ef7240c316c7eaa81b52f795142ed7603489a61355",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "openpilot/cereal/custom.capnp": {
+        "sha256": "4649a66da7cf65e352d9acba369126609ed1945d0189607a7462865058952dbb",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "opendbc_repo/opendbc/car/car.capnp": {
+        "sha256": "f6e5630ccbef02c7e16c9882b44ccb7156277b2d373a867669b08b5229cb82e6",
+        "imports": [
+          "/include/c++.capnp"
+        ]
+      },
+      "opendbc_repo/opendbc/car/include/c++.capnp": {
+        "sha256": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
+        "imports": []
+      }
+    }
+  },
+  "abi": {
+    "interpreter": "/lib/ld-linux-aarch64.so.1",
+    "programs": {
+      "carrot-web": {
+        "libgcc_s.so.1": [
+          "GCC_3.3",
+          "GCC_3.0",
+          "GCC_4.2.0"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.29",
+          "GLIBC_2.17"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.32",
+          "GLIBC_2.27",
+          "GLIBC_2.38",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.29",
+          "GLIBC_2.39",
+          "GLIBC_2.30",
+          "GLIBC_2.28",
+          "GLIBC_2.34",
+          "GLIBC_2.33",
+          "GLIBC_2.17"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      },
+      "carrot-collector": {
+        "libgcc_s.so.1": [
+          "GCC_4.2.0",
+          "GCC_3.3",
+          "GCC_3.0"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.28",
+          "GLIBC_2.38",
+          "GLIBC_2.30",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.32",
+          "GLIBC_2.33",
+          "GLIBC_2.34",
+          "GLIBC_2.36",
+          "GLIBC_2.17"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      },
+      "carrot-vision": {
+        "libgcc_s.so.1": [
+          "GCC_4.2.0",
+          "GCC_3.3",
+          "GCC_3.0"
+        ],
+        "libm.so.6": [
+          "GLIBC_2.35",
+          "GLIBC_2.17"
+        ],
+        "libc.so.6": [
+          "GLIBC_2.28",
+          "GLIBC_2.38",
+          "GLIBC_2.30",
+          "GLIBC_2.25",
+          "GLIBC_2.18",
+          "GLIBC_2.33",
+          "GLIBC_2.32",
+          "GLIBC_2.36",
+          "GLIBC_2.17",
+          "GLIBC_2.34"
+        ],
+        "ld-linux-aarch64.so.1": [
+          "GLIBC_2.17"
+        ]
+      }
+    },
+    "targets": {
+      "19.8-carrot-bt1": "375c5d22335770ac08750660bb5b29a3331c550d6a9875b35f36b88af792ea44",
+      "20.8-carrot-bt1": "39d2657fed4594647b1a13dfbb65af9f57cd7c6a77065e901211ea34144e334f"
+    }
+  },
+  "toolchain": {
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)\nbinary: rustc\ncommit-hash: e408947bfd200af42db322daf0fadfe7e26d3bd1\ncommit-date: 2026-03-25\nhost: aarch64-unknown-linux-gnu\nrelease: 1.94.1\nLLVM version: 21.1.8",
+    "capnp": "Cap'n Proto version 1.0.1",
+    "cxx": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0",
+    "libc": "glibc 2.39",
+    "node": "v24.22.1"
+  },
+  "native_sha256": {
+    "services.h": "3c06ec093ec9c11be5f13b1b2aef7c19ab4f953025702fde7beebf6848f8bdc1",
+    "libmsgq.a": "5dc82ac6c77cc5542b0b1ed514f2cf3e8d4b82acecc04c3e28bab4fca2e759d3",
+    "libcereal.a": "17f266189f9bbd48f06f0ba4813feca1b5792ba2b69d6fb251354703b44c1035",
+    "libcapnp.a": "dc8e8e7d34ea1f59b3c6a0a201c90891e8cbc041ab74de6b4f76b19e5b967241",
+    "libkj.a": "d124da6fe62d4a6db1f93dc26da3ad7b5f8a528d9562e564d91f918f5ef82f17",
+    "libstdc++.a": "9704d2aa1d2231e3c66e730a34fc75de02393c10125565b67d933d93b6937a42"
+  },
+  "source_groups_sha256": {
+    ".github/workflows/carrot-web.yaml": "adbaa6f9c01b9b1862eb68550035292236c729965252ed571525a8371bb3eed8",
+    "launch_chffrplus.sh": "10eed6b29fe8dd7a0d5fc819ea525f93dc6b6d8446fc45b10d7def72d02cc3e7",
+    "launch_env.sh": "f1e5584b2a6dff69ceca502b15c48467b8e7a1803bfa27fb12e64899601dad76",
+    "restart.sh": "72fa0f77d493e3517abda49e234cbcc9118ae1a65d6308bdf7c70290a4b26d7a",
+    "openpilot/__init__.py": "3b8fa3156bda895674b95fe91231644c47e391efdec8f4750bf04d044b3cc167",
+    "openpilot/system/hardware/tici/agnos.py": "db3cd9183c27e2944fc63cb14e0407fef432b5813b17bf5807fc751b48fb13a5",
+    "openpilot/system/ui/updater.py": "ad442e1de408fc40c8f1f7fdb3823ebab210131aa3576720b2a82dc0e3b2fe82",
+    "openpilot/system/hardware/tici/agnos.json": "f41d3f6eac062356e3d2de8b3dd6f741847c0bc9e009c0cf3e26664319a3fa1e",
+    "openpilot/system/hardware/tici/agnos-tici.json": "3eb14e613b345e78b91cac06455a465277fb82e42cebb947e44b559f76758433",
+    "openpilot/selfdrive/ui/translations/languages.json": "37109f37ae116adfda01565ea9072dcd4a7308459417af211259db3fe091e4a5",
+    "scripts/carrot_web_watchdog.sh": "5d6030828d473d1c898d989490557b481bc2e1f3d0cdd86ce4f1073e3ec6b5ea",
+    "scripts/carrot_web_native.sh": "da8bf76fd6858aa07b72ebf32bf5e011b985929e2600fe9b8f51600743452ee4",
+    "scripts/carrot_recovery.sh": "d97629d33229da4d4f19f0cdb5098760556808d63887e6d023c938be4dae878e",
+    "scripts/finish_update.sh": "e67e9db498ce378fe0eff299c364c530a91160b101d1f084845334bf659a4be9",
+    "openpilot/selfdrive/carrot/carrot_server.py": "e50516a8639695e4eff78835c48447a46fd5128223dcdfd32c9e39221d506b79",
+    "openpilot/system/tests/test_carrot_web_watchdog.py": "d6e9dca4dbc80bfbcd7e44fc76f7218a1e1675564d60587d1220c0c4e38af35b",
+    "openpilot/system/tests/test_carrot_recovery.py": "ac7ae4004cee08e702e2608eb4bce4c2fa2fb5a2a95f15b46c7cd84037e018ac",
+    "openpilot/system/tests/test_finish_update.py": "5cc05fa1cc7ffe5b758f737fb698d80a012ec99e94b5fcd4d2e8e171d120bffd",
+    "openpilot/system/tests/test_launch_order.py": "49033c4878190cd6508c32718ef933656bac4ebb2d230fa0a7ea53b80f2b540d",
+    "openpilot/selfdrive/carrot/webapp/**": "2063480aa1b467d533bda56bcb0620ad7e73d4c47179cbd843c87abc785502c0",
+    "openpilot/selfdrive/carrot/vision/**": "edf897c9f8676cd148a03bf658c364ec931d8ef68f69075d8a899fd0f068ea6f",
+    "openpilot/selfdrive/ui/onroad_native/Cargo.toml": "ec4a1e11d1d0221dc85bb92a9c69467c6f8860c8f4259695ee56f758c3b85709",
+    "openpilot/selfdrive/ui/onroad_native/assets/**": "3ee73acb857a4c342e939fc9abf10ae0185c26b5f02f272dbe75e817fa763227",
+    "openpilot/selfdrive/ui/onroad_native/vendor/**": "fad77fa8395b726c6aa6592a27466c8b3e7e6272adc95f0dc4035c33e030051e",
+    "openpilot/selfdrive/ui/onroad_native/crates/components/**": "6c10d8ddf335bcbed2eb11309b3bb872b8354b24333c1f2b5aa32254c7d179cc",
+    "openpilot/selfdrive/ui/onroad_native/crates/ingest/**": "a8bd78b3f604af6f2ebbc410340a688d8e139111b8dc612a1145c365349683bd",
+    "openpilot/selfdrive/ui/onroad_native/crates/model/**": "07d6e916eecbd24c4d7115576cb39bef2242a203106b25aaf090c6c52a51aa70",
+    "openpilot/selfdrive/ui/onroad_native/crates/raster/**": "b89a53b8dfe32b3c525b12de640e61c9fbcaefd02c14326523f770e1a320ab67",
+    "openpilot/selfdrive/ui/onroad_native/crates/recorder/**": "0ea6e90d50b4712fa1c64fff023496d93480fa1606fbf5fa0989218a47c644ad",
+    "openpilot/selfdrive/ui/onroad_native/crates/scene/**": "826b227faf2269619bcfecca019ae96d7484a44e1294f5f631825c271233a001",
+    "openpilot/selfdrive/ui/onroad_native/crates/webgl/**": "e44d4e9fd96f6839758dc7961687974e4b8a10894611e36082137bdc87377c0d",
+    "openpilot/selfdrive/assets/icons/carrot_web.png": "435e9af0eab7445bb676c1c42ea6c1d967f35acea7a55ff39f63d749a82d1fe5",
+    "openpilot/selfdrive/assets/icons/microphone.png": "3b080060faac34c2d71420e06f81bf3ce4c4a77da9ea2457b5a63478d3c97362",
+    "openpilot/selfdrive/assets/images/button_settings.png": "486234693983fde9a6e4def236834baecc7d92c612bb4d4e5e8c7272c8408ef2",
+    "third_party/linux/include/**": "1c0cffad87d86b6395b0c2860fd9f578628fa706c083cc7582a0765a96007e54",
+    "tools/carrot_android/src/me/shind0/carrotweb/*.java": "d3e5610019664fce6e86a6ef1a06bba104926e83477fce62eecdc10e876fdf3b",
+    "tools/carrot_assistant/*bridge.mjs": "0f8d4c92331eb9992fe006d990bfa340ad9675b1b42be8d47d0a3d956eb9c6be",
+    "tools/carrot_assistant/package*.json": "1799a6eb4044592da96af32fcc56cb3a7119eeede98b1850cfdc7f6c8b7b07ec",
+    "openpilot/selfdrive/carrot/web/src/features/drive/core/content_catalog.json": "8e58d8b79a5d2b0a740c5076becdfcdf361855972aac011f405ce2fdb0258fcc",
+    "openpilot/selfdrive/carrot_settings.json": "c1c1d816d95e8b65509ad59cbe9df27ec37e50cc8276c21d8a56dc865bcd43e3",
+    "openpilot/selfdrive/modeld/model_library.py": "f8aee6905097c83bddbb2646295ef9c17f221c562e21b67b1a1610a7a4a5e4bd",
+    "openpilot/selfdrive/modeld/model_catalog/**": "e77bba767b5848a25ca674deee6d04e7e05b433090380f59fddf2580260c486b",
+    "openpilot/selfdrive/assets/training/**": "0e1aceae90217089ff8be8374bccd5cb0f3d3b2be98c75563f34d8c1f0dc9cc4",
+    "openpilot/selfdrive/assets/offroad/fcc.html": "4ca7032e7f4def20f35ce33dbe1932bfe32a481d37071c709004e12e77030496",
+    "openpilot/selfdrive/assets/sounds*/**": "17b82e12e266825460f67c7ba7bf9f09227eb21e977f8615ddf7c70f1f3d989d",
+    "openpilot/cereal/**": "16df84a5dc7f4c52a68f3f923a0e39e9ce03b698d348c6d4ff8007ed06b7db94",
+    "openpilot/tools/replay/**": "09ff716e7138cd9ee0e5178f83f08c66f632feef7a0b89a9f3cac7f4dd0852ea",
+    "openpilot/system/camerad/cameras/nv12_info.h": "00d0e29b48f34d2fe10d99c8a3873df70fd04f8397d24405d1d04e313e312cbe",
+    "openpilot/system/hardware/base.h": "2dfb686f1fa05b3b2e28002b7966bac31a1c3b99c70981d49af0a1e98dfc230f",
+    "openpilot/system/hardware/hw.h": "535cb67c8d4a1f47fa8a4f504a3863840b2b15abdecacf019f9746386be6bdd3",
+    "openpilot/system/hardware/pc/hardware.h": "a696b60537dc883d4e6f8f326bc1e82f24bf1e5c5bb7acecf3dc9b4efcba96ea",
+    "openpilot/common/**": "bcfc4125f75c07bc8dcacac5bc1a01f627d6837236d8f515cc639a78f9cdf8fa",
+    "msgq_repo/**": "2953e17830ed3821c22aa8ca042defae6fbbf01cdc7d4a657a421e8e39af6514",
+    "opendbc_repo/opendbc/car/**/*.capnp": "f0c59d23aa172c5c9b283c6c9f7b0e586a369469848b95ba7e78c7152d8be7fc",
+    "SConstruct": "9a7174d81a2a1b52772f63ae19d073e174fa03a242c25dc12318d82fef9449bf",
+    "**/SConscript": "8c8ef19b8d7bd8b706429e1099ecda3d01835d9d569d28f898c5d0789964eac5",
+    "rednose_repo/site_scons/site_tools/rednose_filter.py": "aab96478108574727cfb2aea2ab6f9854126ea66323edfa1e986758d99d66e8a",
+    "site_scons/**": "e12868ed4c778e45707e807b0c775394a7bf6ce6ff4d41a861ec417d6fef185f",
+    "pyproject.toml": "01ce32de8321ab2c34d7fcbb60c73ed25505bdbd0eb7991033ebf03b70558d92",
+    "uv.lock": "e7890237e2298525248ab49164088627b9707d7110aefe9c2c9a01f3e10a5d7b"
+  },
+  "build_id": "90322a210d9598284230542ec218a5092833d124-aarch64-candidate",
+  "server_build_id": "90322a210d9598284230542ec218a5092833d124-aarch64-candidate",
+  "protocol_version": 1,
+  "api_version": "1.0.0",
+  "openpilot_commit": "90322a210d9598284230542ec218a5092833d124",
+  "arch": "aarch64",
+  "token_rule": "0.2.0",
+  "inputs_sha256": {
+    "Cargo.lock": "1caa4764c467f1a846b250133040cad47d4bbdc5411aa08b31a0d3b49d024f6c",
+    "rust-toolchain.toml": "f53198ae4fdecfd87da36fe431c771b54c51e975d01c0e99f653bc14d5d48211",
+    "web/pnpm-lock.yaml": "224674450479e0b407c8bc3b4792b8fd74b18f0ade2ed259b357dbe54ccd8ec1",
+    "web/pnpm-workspace.yaml": "5dbe97d9c5babc9518b23baa4795e3157b2b17386d147f490a477cfa50aa80fd",
+    "web/package.json": "0fbebd7fa9eac7b83af1575a8b88cdf158099e3c1ea411bc7d3fc3f1797d0020",
+    "web/.node-version": "d9f318747a126ce2247661af67852b185def7789492eabfad7bba322be087c33",
+    "schemas/openapi.json": "1ca1ed3df0d9521fe43bbb92a83c50afda06f6c5c18147dc16bcc67882b0716d",
+    "languages.json": "46f5510bdda495843eac5b7ea64d66edf335dceb752be027076f443f337ba2c5",
+    "schemas/cereal.lock.json": "85c638ce9d11f808eab3f0de4583a5931f897d3a4164ee59eaf160cbbf636e63",
+    "schemas/agnos.lock.json": "b25c1bc4a21c3f0fbf51b5153c502bdf534bad5c273381facc743446e13356b3",
+    "uv.lock": "3d3a7e31e04e654a86ed332fb8b97d67f5648905ee0b276bc53cfbc87fe5dcdf",
+    "carrot_settings.json": "4f2b13e8f609d7de344f7e8f9b75c4c1844f3156f69a86ab047c7856f434051b",
+    "car.capnp": "f6e5630ccbef02c7e16c9882b44ccb7156277b2d373a867669b08b5229cb82e6",
+    "big_model_catalog.py": "3c3b1086d3f59ad3f4f3275d1b4f1a9a5b43d93ca2bc7672d86a43f4e323dfd9",
+    "model_library.py": "c65acdb2cce93f98c899428887684a4028162ebe4422e37d0d112e2320ca2811",
+    "params_keys.h": "a1a7b423c59b94b9c908056657aff92e92666a394ecdec51254b38f30cbb60ae",
+    "log.capnp": "411650c24c5fa9706e34b974dcc512b0040dbbf49d648c39944283389c3f8d1e"
+  },
+  "files_sha256": {
+    "carrot-web": "8fc113da585c25bda245c89a0338edf13ba4d5a95e274977c99f4a667ca22bfb",
+    "carrot-collector": "3ea8647dcfdcce813767a2efdd00c0824162e9ce1a2b2e03acf749e281ccc800",
+    "carrot-vision": "39dacd4c8c309c09cbad78154e0a3f20b55aa2eb20e3bb6481276d9d976aa027",
+    "handoff.html": "a114067e9e73216d12f8bf253a9373dd9f441fbc3c4cf1b04f34a8e028784810",
+    "tokens.css": "bdada4421ab12ac4645fd6fe6bcaac4b51acd4da7eb5ee19656119860ecc6416",
+    "tokens.manifest.json": "69d495a11d670e4b55b0da75a2307d11a6b7d332b895a47b8540ca8767030757",
+    "static/licenses/Pretendard-OFL.txt": "cc2582fa6dbd72ddfd229e709c0bae635f75a151ed1787adab9729a531b48a1f",
+    "static/licenses/replay.txt": "16a86169e7cafd3ace52b2df73d8c05346e27d669045179652d5259d2f48bdaa",
+    "static/licenses/terminal.txt": "df4b519a3c74d7ec0c9bcd19e29037415060fea360ddcf204da14788edbb98bf",
+    "static/licenses/backup.txt": "9e28b6b2862b1e19ec3c824e7c0129f32b151eab2bf9a8c5ec77870b292e6509",
+    "static/assets/PretendardVariable-CJuje-Rk.woff2": "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf": "503d8e64b033b64be21284842231655258837b5212ef5807b482e420de243b68",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf.gz": "0a33ce47233799b37c817acf53dc2ba4a74ff0951fdc34ec530dc644960ad7ef",
+    "static/assets/PretendardVariable-CXQjTZwa.ttf.br": "0cdb8597b02569542ea63811a93b4d0f5962056932c1d7f68cc1a79d8ab72902",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg": "85ab5fb143686761e0c28e128c9ef1c0664c6d18037bbdae0580a45e07fd7b64",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg.gz": "f58a4e5eb1443934dc95bca19f1462b9cb2e8b70d7dae5448661937e17ff2391",
+    "static/assets/carrot-emblem-square-Cbia0-hv.svg.br": "ea90d972d3a344dca6e2ead55f736106342b253ab582980908c8643863c2c5dc",
+    "static/assets/carrot_replay-DF491MAS.wasm": "e2ff4ca0ef28d5e81e0a73d98dcabbffec038211baa07e29fc53c724dc5e3cbb",
+    "static/assets/carrot_replay-DF491MAS.wasm.gz": "f8d714418c0b0be4068595632e0d3ed295af18de66d6c997c4206f68de1f7f0a",
+    "static/assets/carrot_replay-DF491MAS.wasm.br": "5d6e7007b05ba94bfd07fb84f8ad5f3010b827e2ad7e3fe102c97314ebb05479",
+    "static/assets/carrot_vision-bJqd1Xgp.wasm": "a5a6d4a621a8697abb1188e044d0eead7f5dfba19bcc709cafdde08b0c87603c",
+    "static/assets/carrot_vision-bJqd1Xgp.wasm.gz": "959ca0a23b33ba2bf7c1879e44bb802ccc29de143753a241f2d7a0fbba25669a",
+    "static/assets/carrot_vision-bJqd1Xgp.wasm.br": "7fec464074c2059233ac9cf7cd5d4f3b49ab06e67fa311d8247166261310f4e1",
+    "static/assets/favicon-DsINeqb2.svg": "96c105fa4b35fb7cd80372d8207ce157a9a7afa00ac539e9c0da473ccb0fd373",
+    "static/assets/favicon-DsINeqb2.svg.gz": "0dad869136d4f57c1e31607a25d23b3f78dd7ac2652af1485d90a6241e50f5a5",
+    "static/assets/favicon-DsINeqb2.svg.br": "d6e3ba67ec71b5e91dfb2a9acbd5a299b71af68b242a4e98d63b338fabf54889",
+    "static/assets/index-CBJyhqw_.js": "0e6250bfeffda9ff9ecd613e4dc039e557a60d5083ebd94c74c1413aab4a3045",
+    "static/assets/index-CBJyhqw_.js.gz": "49c9554c8433f1485011f0ba6a9f15f8fc7675b0fd0ad156b3d4e96d80a1f77e",
+    "static/assets/index-CBJyhqw_.js.br": "243490e513ea95d0177c4b5570f6e9bf4c07395d6bcd5d78df93cdacab690481",
+    "static/assets/index-DUYsFAWB.css": "98b1dd9d41395ad328ebc18c5f7d5c67d0860773983d16877b1260771a78dcec",
+    "static/assets/index-DUYsFAWB.css.gz": "8979bcc78b5c7081855a9a875be6c0bc7bf06bc5c7ba7411960289ed2fee91e0",
+    "static/assets/index-DUYsFAWB.css.br": "6f5db8f446c898765438eb30c53433d8462cd6b3731199e75fb0e63fbe67e96c",
+    "static/assets/jsQR-ev61_7oi.js": "a3a1e789713824a6a7d8bae48367fcea8ac38e5fa49a4228b7ce3b714268b460",
+    "static/assets/jsQR-ev61_7oi.js.gz": "64baab1526a94d18792d8fd568d2a74d3bc7d23b4e531a30bba56425295efa44",
+    "static/assets/jsQR-ev61_7oi.js.br": "ec91ca2dcce38321e63245423fb60a8e4e0cca76104d4c128c04595060e86a16",
+    "static/assets/log.worker-BuabWIG4.js": "727aefaea77ee83dd2b4e4a02a7be9e68f05cde6ee56ddd9dd3fcb0a982b2719",
+    "static/assets/log.worker-BuabWIG4.js.gz": "e7cec0eb53319d2940de479e5d9915e44078f61518756e92c647ab9b56845120",
+    "static/assets/log.worker-BuabWIG4.js.br": "ff7fc45f0f3864f2b9c19064a2d054f279c1e84540ef5d3976049cc892005eeb",
+    "static/assets/owner-BMqksQiZ.js": "31a484b1b4c0a013429fc698d352cfee13026b3f31ad65e3526e24a418dad8dd",
+    "static/assets/owner-BMqksQiZ.js.gz": "5076adfa9ef1ca3fa37fa220aeeb95ecc9575f1e4edf569356d5d22f72f693f4",
+    "static/assets/owner-BMqksQiZ.js.br": "21e7c92550a659b70423821ed4839ac4d30ca75fd93d197c950c8ee25655834e",
+    "static/assets/owner-Dh5-x69T.css": "4eb549c9734189e89526d9891998bf78ab5b948e9dd9b23c4194ecbad25ba4d9",
+    "static/assets/owner-Dh5-x69T.css.gz": "9ef2c2cea0bbd8ad86dfb5b4831da95e8b8cf211848960f264c7bbd68b23a8d1",
+    "static/assets/owner-Dh5-x69T.css.br": "4fe9d824992bf74a04fd9aad86a81f6a9b0cbc549b9cd9cac580129cdf7b01bc",
+    "static/assets/photo-bPzmcLDg.js": "ec08cd8c599a9b95a38dbcc9435b09e5e01cf959bd93c9746a952cdf9087a02a",
+    "static/assets/photo-bPzmcLDg.js.gz": "8b9bdb9ba9e6fb6388553071ce0169b75be1f77b8fc74a8b594525b264421216",
+    "static/assets/photo-bPzmcLDg.js.br": "81fb870ab3cffbf6141a7be3d9fd23cd8b6b811c4b6672044aa4b58b04953b33",
+    "static/assets/qrcode-Cno8wQyb.js": "7ecba66970236b5b88ed8430e75ff82a2b62b13aed91301aadb3532d3f67868d",
+    "static/assets/qrcode-Cno8wQyb.js.gz": "4ced7c37a766daba547679ec121c907780204edbbe84cd66ed761a9b59c5d170",
+    "static/assets/qrcode-Cno8wQyb.js.br": "1335a9478b9d1c79450549807db1f27564280e343b9d1faa58503d50309aeded",
+    "static/assets/recovery-BUvS9ofV.js": "501bd336cc659409309e01e8d9c9e55aa8a1417c21b66093b01f1d081b02db96",
+    "static/assets/recovery-BUvS9ofV.js.gz": "d62ac8e37b41963c5f1e2437d4ad579671f71093ed7f86a2b677628f9241620e",
+    "static/assets/recovery-BUvS9ofV.js.br": "b88c3634e8472769f0897712eff00fe876fe4e38950dc83010d456d7893eae0b",
+    "static/assets/recovery-DnrKogJS.css": "fb796ed73cca5bff2fe2d338235a345f85d2638af6a8a11ae348b74c3f145d01",
+    "static/assets/recovery-DnrKogJS.css.gz": "faf0e1c24a5336c84f8e606f3d85ba259fef17285fa570d71a61b2f1f94b9f60",
+    "static/assets/recovery-DnrKogJS.css.br": "9f3df5bef103c42b32963e3ffa476d42e7e58901f8e80122b237a8c32dd81466",
+    "static/assets/terminal-B_v-xj4b.js": "71820370319c7ab93606c0c7c41c1880c886a30a4f20bf90b1f8f78c9718ed26",
+    "static/assets/terminal-B_v-xj4b.js.gz": "a1970360ace042706275df0d7a9d366aa883dcd85bb446cf4107cbc910077c4a",
+    "static/assets/terminal-B_v-xj4b.js.br": "9ae7339eb6ed8d367cf208adeece8a3a90cef77c6563d65e5299a9475c204c6b",
+    "static/assets/terminal-Dh176ljM.css": "d118c83003d5deb03384dbad764a9fb35a988eb39e3465f9735e4acb7f3acbbe",
+    "static/assets/terminal-Dh176ljM.css.gz": "0c6caaba8f94d44a77943b5b617e359d448a7a28b019e168944f2699635b0f66",
+    "static/assets/terminal-Dh176ljM.css.br": "86630635e42652d9e5f3f531ce22fc32649257497b81a0fdd99fe45743c6bee7",
+    "static/assets/video.worker-CA7c7AQC.js": "de36bba475f5a001f014710232fa3a3e3d314c2c597f641ce531987572e10371",
+    "static/assets/video.worker-CA7c7AQC.js.gz": "6597ffd289504b7db5209f1779c3df3ccb6cd75d637b43966b4114bf0fc57605",
+    "static/assets/video.worker-CA7c7AQC.js.br": "a069b0dadf4a8f6e46c43e7dc58246d233b71cbc44fd24d093955a54a0a0dbff",
+    "static/assets/workspace-C4nJ31hM.css": "dd995f1c22a265399745a84c2044619381f7376dca310f3c4c3fc096fd873fe2",
+    "static/assets/workspace-C4nJ31hM.css.gz": "9e74073ceeda381811ed9a6cc4160c70fd97772be8a9e722e12a540e7eb6c5df",
+    "static/assets/workspace-C4nJ31hM.css.br": "15323e690db45773cf0e65483d88df63ac15cd71d16b343221937929d3ab8850",
+    "static/assets/workspace-DjX4NYk_.js": "d885e964ba9510e777c2defe17b137dc5359c4fd8f4aaec06341ad22b840a6c5",
+    "static/assets/workspace-DjX4NYk_.js.gz": "99ef3289fa26ecc3f56632ab0fd45bb847f95483fe15bc0a570ffa3e228e2e6c",
+    "static/assets/workspace-DjX4NYk_.js.br": "fb52ee277579acfdd43c0f91bd6935128c485b71184e75b31634c484c485e94f",
+    "static/index.html": "6bfda019ca092b7db8aefa3e5d0dfe60115dd2d75337040588e169c414a2f267",
+    "static/recovery.html": "0a485f31a08cd3394b0b23e9dc68f4bec302941eaa3ebef99b854594018b1123",
+    "static/support/assets/PretendardVariable-CJuje-Rk.woff2": "9599f12fd42fc0bce1cd50b47a0c022e108d7aa64dd0d1bb0ed44f3282d900b4",
+    "static/support/assets/favicon-DsINeqb2.svg": "96c105fa4b35fb7cd80372d8207ce157a9a7afa00ac539e9c0da473ccb0fd373",
+    "static/support/assets/favicon-DsINeqb2.svg.gz": "0dad869136d4f57c1e31607a25d23b3f78dd7ac2652af1485d90a6241e50f5a5",
+    "static/support/assets/favicon-DsINeqb2.svg.br": "d6e3ba67ec71b5e91dfb2a9acbd5a299b71af68b242a4e98d63b338fabf54889",
+    "static/support/assets/guest-CuBFts8u.css": "c345962c1d83f9b22dc6fbe40579e17e2d9da25f61dc1c6621471a7732810eb0",
+    "static/support/assets/guest-CuBFts8u.css.gz": "128e7dc58abc7b7262f8c917ad5d6bbdff3521cc7fc4a935bfd36e7537dd3a7e",
+    "static/support/assets/guest-CuBFts8u.css.br": "3b1e7744722e6cbaea8f20507d52ec822f3631508b6dc094e50340492d5f6108",
+    "static/support/assets/guest-g7d2zpvH.js": "2318b2f2106481fa2b1415952a474f84636d6e9ac4f868c5d53dee737ea7a009",
+    "static/support/assets/guest-g7d2zpvH.js.gz": "2609fe8c38c8640c368b4d33f9c080bfbb6e267378231eb3176154ba74aba54f",
+    "static/support/assets/guest-g7d2zpvH.js.br": "2d0b600c8cf6810458aaa365905deada6c30b824d5d0c1c94cc611cbf1f5bafa",
+    "static/support/guest.html": "f85cac5d5c3353dc0fbd8007bf8880365b3b1a65bc4a01c00dbd4de99d08e5ed",
+    "static/assets/LuckiestGuy-Regular-CDUD-bSx.woff2": "4e2b13f344f30dc361da9524683ab7610b17cd31b2ec24c4805e837c69b571da",
+    "static/assets/carrot-emblem-CfEkxQm9.svg": "a1102b56315219d5e10274bfa48db6d0219ef1705364623f4d533ad5dd1e7765",
+    "static/assets/carrot-emblem-CfEkxQm9.svg.gz": "07d0299faa4626f4e34a8d09abc829b5df39d312be6854ee3bf5e32b060588ca",
+    "static/assets/carrot-emblem-CfEkxQm9.svg.br": "542f0c4c8a30c23a0930fb99a2e581a9e8f412199b5a5a3dd6d4f6a6c3464851",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg": "e413b2968f3f062a1d4802491c953aebb5161b28c6676fe31394e4789f989f1b",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg.gz": "4cf8cf5f622dfc10b9fc58ac15a6cbe5e55373c455bed2b38139e0331252d381",
+    "static/assets/carrot-emblem-line-paper-BOQUco2v.svg.br": "5e4d9e609d14fbd68b6f57da21e817dc3f2b684998b785e3d3032082fe216a86",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg": "2e9adcd971e56854f2f8f28f64fcf1fa24ee676be9e55865f4e3c271f474e444",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg.gz": "293f922b0972614e411756227e3df1c5c7d0e4b57412d4fb6a3eed26ababc482",
+    "static/assets/carrot-pilot-badge-22ZO025S.svg.br": "dbd4aa6bcf0613a2864d3076f736f461af9b0f7a5174b583956e4f87a1002dc1",
+    "static/assets/index-BGTIx3_Z.css": "e4eb81e7a99ce3d4b0361da7fcd4312df6c3981b1533504bded449ba73bae9d1",
+    "static/assets/index-BGTIx3_Z.css.gz": "7f722e2601a06542c984912a9af161b9581b84938fb29a99d99db17f55c18e28",
+    "static/assets/index-BGTIx3_Z.css.br": "5ce2451d944f6398b17e0b9e580bdfa25fa8a76906907dcad41986bb50d6aadd",
+    "static/assets/index-jXEzdoMg.js": "1d8cd09a6509320aca5b745ea9adf29e1cdec35f7bef0bd05046ccacac985dc0",
+    "static/assets/index-jXEzdoMg.js.gz": "744385c547009651eb5677ee85681662f4c4239e999839d8643474294289327c",
+    "static/assets/index-jXEzdoMg.js.br": "08a9d9bb2ac17dd05572686fa3d9658f05bb4de423982ad5ed005d35c80fb2e2",
+    "static/assets/jsQR-Cyi_g8dH.js": "92ae5acac5ba141fc8fff8cb0f5dbfccc20f5d36d1993c94e727911f0f67324e",
+    "static/assets/jsQR-Cyi_g8dH.js.gz": "bdfdea4e9982f5516753d2aa522306c42e0898a85fa7703e99d5765641cc99b4",
+    "static/assets/jsQR-Cyi_g8dH.js.br": "5d470ee100072c68cdb4b7b41cf88a11176c8ad20f11b9f1a29de3c5b8de2b04",
+    "static/intro.html": "593b8c9f8bddd071d85033b55b5ee239799c09556a3c0f5eb1e7f90723d8382b"
+  }
+}

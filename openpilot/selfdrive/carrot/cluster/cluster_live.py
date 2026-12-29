@@ -40,10 +40,12 @@ OPENPILOT_ROOT = find_openpilot_root(Path(__file__).resolve().parent)
 if OPENPILOT_ROOT is not None:
     sys.path.insert(0, str(OPENPILOT_ROOT))
 
+from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_color, carrot_cruise_label
 from openpilot.selfdrive.carrot.deceleration_source import (
     deceleration_source_presentation,
     external_navigation_connected,
     format_vehicle_navi_junction,
+    maneuver_presentation,
 )
 VEHICLE_NAVI_CURVE_SPEED_MAX_KPH = 250.0
 
@@ -82,6 +84,12 @@ def _limited_items(items: Any, max_items: int):
     return (items[index] for index in indices)
 
 
+# C3 sidebar uses five dots. Unknown strength is not a disconnected network.
+NETWORK_TYPES = {"none": "OFF", "wifi": "Wi-Fi", "ethernet": "LAN", "cell2G": "2G",
+                 "cell3G": "3G", "cell4G": "4G", "cell5G": "5G"}
+NETWORK_STRENGTH = {"poor": 2, "moderate": 3, "good": 4, "great": 5}
+
+
 LIVE_SERVICES_BASE = (
     "carState",
     "carParams",
@@ -95,6 +103,7 @@ LIVE_SERVICES_BASE = (
     "carControl",
     "carOutput",
     "deviceState",
+    "gpsLocationExternal",
     "roadCameraState",
     "cameraOdometry",
     "liveCalibration",
@@ -353,6 +362,9 @@ class OpenpilotLiveSource:
             self._next_egpu_param_read_t = now + 1.0
 
         device_state = self._service_data("deviceState")
+        network = device_state if self._service_alive("deviceState") and self._service_valid("deviceState") else None
+        gps_fix = (self._service_alive("gpsLocationExternal") and self._service_valid("gpsLocationExternal")
+                   and bool(safe_get(self._service_data("gpsLocationExternal"), "hasFix", False)))
         onroad = self._service_alive("deviceState") and bool(safe_get(device_state, "started", False))
         car_state = self._service_data("carState")
         fuel_gauge = safe_optional_float(car_state, "fuelGauge")
@@ -413,6 +425,7 @@ class OpenpilotLiveSource:
             steering_output_kind = "torque"
 
         carrot_man = self._service_data("carrotMan")
+        link = carrot_man if self._service_alive("carrotMan") and self._service_valid("carrotMan") else None
         desired_source = str(safe_get(carrot_man, "desiredSource", "") or "").strip()
         navi_live = self._current_carrot_navi(time.monotonic())
         navi_dashboard = (
@@ -471,18 +484,35 @@ class OpenpilotLiveSource:
             else:
                 desired_speed = safe_optional_float(carrot_man, "desiredSpeed")
                 if desired_speed is not None and 0.0 < desired_speed < 200.0 and desired_speed < state.cruise_kph:
-                    cruise_override_kph = desired_speed
-                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(
-                        desired_source,
-                        vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
+                    maneuver = maneuver_presentation(
+                        desired_source, safe_get(carrot_man, "xTurnInfo"), safe_get(carrot_man, "atcType", ""),
                     )
+                    received = self._service_receive_time("carrotMan")
+                    if maneuver is None or received is None or 0 <= now - received < 1.0:
+                        cruise_override_kph = desired_speed
+                        cruise_override_label, cruise_override_color_mode = maneuver or deceleration_source_presentation(
+                            desired_source,
+                            vehicle_navi_active=bool(vehicle_navi_available and not external_nav_active),
+                        )
 
         return replace(
             state,
             onroad=onroad,
             alert=self._live_cluster_alert(state.alert, onroad),
+            corner_blocked=self._corner_blocked(now) if onroad else (False, False),
+            blindspot_confirmed=(
+                bool(safe_get(car_state, "leftBlindspotOem", False) and safe_get(car_state, "leftBlindspotOnnx", False)),
+                bool(safe_get(car_state, "rightBlindspotOem", False) and safe_get(car_state, "rightBlindspotOnnx", False)),
+            ) if safe_get(car_state, "blindspotSplitSourcesValid", False) else (False, False),
+            driver_override=bool(safe_get(car_state, "steeringPressed", False)
+                                 or str(safe_get(self._service_data("selfdriveState"), "state", "")) in ("preEnabled", "overriding")),
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
+            network_type=NETWORK_TYPES.get(str(safe_get(network, "networkType", "")), "?"),
+            network_strength=NETWORK_STRENGTH.get(str(safe_get(network, "networkStrength", "")), 0),
+            gps_fix=gps_fix,
+            external_route_active=bool(safe_get(link, "externalRouteActive", False)),
+            active_carrot=int(safe_get(link, "activeCarrot", 0) or 0),
             external_nav_active=external_nav_active,
             vehicle_navi_available=vehicle_navi_available,
             speed_limit_kph=speed_limit_kph,
@@ -496,6 +526,8 @@ class OpenpilotLiveSource:
             energy_gauge_label=energy_gauge_label,
             urea_gauge=urea_gauge,
             driving_mode=driving_mode,
+            carrot_cruise_label=carrot_cruise_label(getattr(self, "sm", None)),
+            carrot_cruise_color=carrot_cruise_color(getattr(self, "sm", None)),
             cruise_override_kph=cruise_override_kph,
             cruise_override_label=cruise_override_label,
             cruise_override_color_mode=cruise_override_color_mode,
@@ -1249,6 +1281,17 @@ class OpenpilotLiveSource:
         except Exception:
             return default
         return value if value >= 0 else default
+
+    def _corner_blocked(self, now: float) -> tuple[bool, bool]:
+        if str(safe_get(self._service_data("carState"), "gearShifter", "")) != "drive":
+            return False, False
+        for name in ("carState", "radarState", "modelV2"):
+            received = self._service_receive_time(name)
+            if not (self._service_valid(name) and self._service_alive(name) and received is not None
+                    and 0 <= now - received < .35 and 0 <= now - self._service_time(name) < .35):
+                return False, False
+        meta = safe_get(self._service_data("modelV2"), "meta")
+        return bool(safe_get(meta, "cornerBlockedLeft", False)), bool(safe_get(meta, "cornerBlockedRight", False))
 
     def _service_data(self, service: str) -> Any | None:
         try:

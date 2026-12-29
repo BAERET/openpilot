@@ -124,6 +124,14 @@ function bootstrap_runtime_dependencies {
     return 1
   fi
 
+  # Carrot imports external EGL images. Use its locked wheel before SCons and UI startup.
+  if [ -f /AGNOS ] && [ "$(< /VERSION)" = "20.8-carrot-bt1" ]; then
+    if ! ensure_python_package "importlib.metadata as md; assert md.version('comma-deps-raylib') == '6.0.0.1.post103'; import raylib" \
+          "comma-deps-raylib==6.0.0.1.post103" 1; then
+      return 1
+    fi
+  fi
+
   ensure_python_package brotli brotli 0
   ensure_python_package usb pyusb 0
 
@@ -190,6 +198,9 @@ function agnos_init {
     MODEL="${MODEL#comma }"
     if [ "$MODEL" = "c3" ] || [ "$MODEL" = "tici" ]; then
       MANIFEST="$DIR/openpilot/system/hardware/tici/agnos-tici.json"
+    elif [[ ! "$MODEL" =~ ^(tizi|mici|c3x|c4)$ ]]; then
+      show_agnos_update_failure "Unknown device model. Cannot select an AGNOS image."
+      return 1
     fi
     echo "AGNOS_PY=${AGNOS_PY}"
     echo "MANIFEST=${MANIFEST}"
@@ -243,6 +254,15 @@ function start_carrot_recovery {
   [ -n "$py_bin" ] || return
 
   if command -v pgrep >/dev/null 2>&1 && pgrep -f "openpilot/selfdrive/carrot/recovery/server.py" >/dev/null 2>&1; then
+    return
+  fi
+
+  # The new web brings its own page for 6999. It hands over to this server when it
+  # cannot run, and holds its own lock, so starting it twice is harmless.
+  if [ -f /AGNOS ] && [ -f /TICI ] && [ -f "$DIR/scripts/carrot_recovery.sh" ] &&
+     { [ ! -e /data/params/d/CarrotWebMode ] || [ "$(cat /data/params/d/CarrotWebMode 2>/dev/null)" = "1" ]; }; then
+    echo "Starting carrot recovery page on 6999."
+    setsid bash "$DIR/scripts/carrot_recovery.sh" "$DIR" "$py_bin" >> /tmp/carrot_recovery.log 2>&1 &
     return
   fi
 
@@ -673,6 +693,19 @@ function launch {
   export CARROT_STARTUP_RECOVERY=1
   cleanup_stale_git_lfs_hooks
 
+  # Before anything is built from half old and half new files. This launcher may
+  # be one of them, so start the finished one, at most once per boot.
+  if [ -z "${CARROT_UPDATE_FINISHED:-}" ]; then
+    local finished=0
+    bash "$DIR/scripts/finish_update.sh" "$DIR" || finished=$?
+    if [ "$finished" = 10 ]; then
+      export CARROT_UPDATE_FINISHED=1
+      unset AGNOS_VERSION
+      cd "$DIR"
+      exec "$DIR/launch_chffrplus.sh"
+    fi
+  fi
+
   # Check to see if there's a valid overlay-based update available. Conditions
   # are as follows:
   #
@@ -770,6 +803,13 @@ function launch {
     show_startup_failure "Params registry build failed"
   fi
 
+  # Manager runs too late to change the web version on the first upgraded boot.
+  local display_marker=/data/carrot/state/modern-display-v1.done
+  if [[ -f /AGNOS && -f /TICI && ! -f "$display_marker" ]]; then
+    python3 -m openpilot.common.startup_display "$display_marker" ||
+      echo "Could not migrate display selections. Continuing with saved settings and retrying next boot."
+  fi
+
   # Export in the parent so manager also knows the external watchdog owns the
   # web server. An export inside the subshell never reaches manager and causes
   # a second carrot_server to crash repeatedly on the occupied port 7000.
@@ -784,7 +824,7 @@ function launch {
   FORCE_REBUILD=0
   # A reset before the Params build must still force the full build below.
   [ "$BUILD_STATE_RESET" = "1" ] && FORCE_REBUILD=1
-  # Accept the pending external model once per real boot, before either backend.
+  # Freeze both model choices before preparing either backend.
   flock /tmp/big_model_selection.lock python3 -m openpilot.common.big_model_catalog || exit 1
   prepare_big_model_if_needed
   invalidate_modeld_build_if_needed
@@ -820,6 +860,7 @@ function launch {
     echo "Native Params still do not match this checkout; not starting manager."
     show_startup_failure "Native Params do not match this checkout"
   fi
+  python3 -m openpilot.selfdrive.modeld.internal_model || show_startup_failure "Internal model selection failed"
   start_big_model_update
   if ! run_startup_command start_manager; then
     show_startup_failure "Manager failed to start"

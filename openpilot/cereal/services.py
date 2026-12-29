@@ -107,6 +107,7 @@ _services: dict[str, tuple] = {
   "navInstructionCarrot": (True, 1., 10),
   "carrotNavi": (True, 2.),
   "carrotNaviMedia": (False, 20., None, QueueSize.BIG),
+  "obdData": (True, 1., 10),  # BLE OBD dongle (picked on the Carrot Web Bluetooth page); display/logging only
 
   # debug
   "uiDebug": (True, 0., 1),
@@ -121,6 +122,13 @@ _services: dict[str, tuple] = {
   "customReservedRawData0": (True, 0.),
   "customReservedRawData1": (True, 0.),
   "customReservedRawData2": (True, 0.),
+  # Replaceable local snapshots. Do not log command identities or replay them as inputs.
+  "carrotButtons": (False, 0.),
+  "carrotAssistant": (False, 0.),
+  "carrotIndicator": (False, 0.),
+  "carrotKickIndicator": (False, 0.),
+  "carrotNativeSignal": (False, 0.),
+  "xiaogeVision": (True, 0.),
 }
 SERVICE_LIST = {name: Service(*vals) for
                 idx, (name, vals) in enumerate(_services.items())}

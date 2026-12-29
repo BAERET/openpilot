@@ -9,6 +9,7 @@ from opendbc.car import Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
+from opendbc.car.hyundai.casper_scc import CasperSccMonitor
 from opendbc.car.hyundai.navi_speedcam import SpeedcamPolicy
 from opendbc.car.hyundai.navi_turn import NaviTurn
 from opendbc.car.hyundai.section_average import SectionAverage
@@ -28,7 +29,7 @@ from opendbc.car.pedal_interceptor import (PEDAL_INTERCEPTOR_BUS,
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -93,6 +94,7 @@ CANFD_NAVI_RAMP_MSG = "CANFD_NAVI_RAMP_098"
 CANFD_NAVI_STUB_MSG = "CANFD_NAVI_STUB_09A"
 CANFD_NAVI_TBT_MSG = "CANFD_NAVI_TBT_2A3"
 CANFD_NAVI_TBT_DBC = "hyundai_canfd_navi_tbt_24"
+GV80_PE_DBC = "hyundai_canfd_gv80_pe"
 VEHICLE_NAVI_TBT_TIMEOUT_NS = 2_000_000_000  # 0x2A3 runs at ~5.1 Hz on EV4/ccNC Bus 0
 # Stock-navi 0x2A3 distances are rounded to the nearest display step (100 m above 300 m, 10 m below), so right
 # after the value steps down to X the true remaining distance is ~X + step/2. Measured on EV4 stock-navi routes
@@ -119,6 +121,7 @@ VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M = 20.0
 LEGACY_NAVI_PROSHORT_MSG = "NEW_MSG_4BA"
 LEGACY_NAVI_PROSHORT_4B7_MSG = "NEW_MSG_4B7"  # Alternate 8-byte PROSHORT address (e.g., GV80), selected by receipt.
 LEGACY_NAVI_RAMP_4B0_MSG = "NEW_MSG_4B0"      # Alternate 8-byte ramp PROSHORT address (path=9, e.g., GV80), selected by receipt.
+LEGACY_NAVI_RAMP_4DC_MSG = "NEW_MSG_4DC"      # GV80 PE ccIC uses the 0x098 ramp layout in an 8-byte frame.
 LEGACY_NAVI_STUB_MSG = "NEW_MSG_4BF"
 LEGACY_NAVI_PROFILE_4B8_MSG = "NEW_MSG_4B8"  # Alternate 8-byte PROLONG address, selected by receipt rather than vehicle model.
 # 일부 현대·기아·제네시스 CAN FD 순정내비는 경로 상태(세그먼트)를 0x4B9가 아니라 0x4B5로 보낸다.
@@ -209,6 +212,14 @@ BUTTONS_DICT = {Buttons.RES_ACCEL: ButtonType.accelCruise, Buttons.SET_DECEL: Bu
 
 GearShifter = structs.CarState.GearShifter
 
+NAVI_CURVE_LAYOUTS = {
+  CANFD_NAVI_PROSHORT_MSG: (0x094, 32), CANFD_NAVI_RAMP_MSG: (0x098, 16),
+  CANFD_NAVI_STUB_MSG: (0x09A, 24), CANFD_NAVI_SEGMENT_MSG: (0x099, 24),
+  LEGACY_NAVI_PROSHORT_MSG: (0x4BA, 8), LEGACY_NAVI_PROSHORT_4B7_MSG: (0x4B7, 8),
+  LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_RAMP_4DC_MSG: (0x4DC, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
+  "NEW_MSG_4B9": (0x4B9, 8), "HDA_INFO_4A3": (0x4A3, 8), CANFD_HDA_INFO_MSG: (0x364, 16),
+}
+
 READY_COUNT_OK = 200
 STOCK_ADOPT_FRAMES = int(30. / DT_CTRL)  # restart hand-over window after the device starts
 CANFD_CAMERA_TX_MESSAGES = (
@@ -263,10 +274,10 @@ def update_canfd_auto_hold_interlock_state(avh_state: int, avh_lamp: int, oem_ho
   return oem_hold_latched, release_grace_frames
 
 
-def _get_legacy_button_capabilities(fingerprint: dict[int, int]) -> tuple[bool, bool, bool]:
+def _get_legacy_button_capabilities(fingerprint: dict[int, int], *, clu11_cruise: bool = False) -> tuple[bool, bool, bool]:
   return (
     LEGACY_LFA_BUTTON_ADDR in fingerprint,
-    LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
+    not clu11_cruise and LEGACY_CRUISE_BUTTON_ALT_ADDR in fingerprint,
     LEGACY_LFA_BUTTON_ALT_ADDR in fingerprint,
   )
 
@@ -284,6 +295,18 @@ def _get_ev_mode_state(cp: CANParser) -> tuple[bool, bool]:
   valid = timestamp > 0 and len(dat) == EV_MODE_STATUS_DLC and not cp.bus_timeout and 0 <= age <= EV_MODE_STATUS_TIMEOUT_NS
   active = valid and int(cp.vl[EV_MODE_STATUS_MSG][EV_MODE_STATUS_SIGNAL]) in EV_MODE_ACTIVE_VALUES
   return active, valid
+
+
+def _cluster_road_limit(cp, cp_cam, speed_limit):
+  # A cached SCC11 does not mean the car is still displaying AUTO.
+  now = cp._last_update_nanos
+  nav_ts = cp.ts_nanos.get("Navi_HU", {}).get("SpeedLim_Nav_Clu", 0)
+  scc_ts = cp_cam.ts_nanos.get("SCC11", {}).get("Navi_SCC_Camera_Act", 0)
+  if (nav_ts > 0 and 0 <= now - nav_ts < 2_000_000_000 and len(cp.dat.get(0x544, b"")) == 8 and
+      scc_ts > 0 and 0 <= now - scc_ts <= 200_000_000 and len(cp_cam.dat.get(0x420, b"")) == 8 and
+      0 < speed_limit < 255):
+    return int(speed_limit)
+  return 0
 
 
 def is_canfd_navi_camera_active(values) -> bool:
@@ -341,7 +364,10 @@ class CarState(CarStateBase):
 
     # for generic CAN parsing
     self.fca11 = None
+    self.casper_scc_monitor = CasperSccMonitor() if CP.carFingerprint == CAR.HYUNDAI_CASPER_EV else None
     self.scc11 = None
+    self.navi_road_limit = 0  # 순정 내비 도로 제한속도(Navi_HU), 0이면 없음
+    self.navi_limit_holding = False  # 카메라 때문에 제한속도로 붙잡는 중(계기판 AUTO 녹색)
     self.scc12 = None
     self.scc13 = None
     self.scc14 = None
@@ -369,6 +395,8 @@ class CarState(CarStateBase):
     self.navi_profile_msg = CANFD_NAVI_PROFILE_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else "NEW_MSG_4BE"
     self.navi_proshort_msg = CANFD_NAVI_PROSHORT_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else LEGACY_NAVI_PROSHORT_MSG
     self.navi_ramp_msg = CANFD_NAVI_RAMP_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else None
+    if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+      self.navi_ramp_msg = LEGACY_NAVI_RAMP_4DC_MSG
     self.navi_stub_msg = CANFD_NAVI_STUB_MSG if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else LEGACY_NAVI_STUB_MSG
     self.vehicleNaviZoneControlSupported = not self.canfd_wrapped_navi  # Legacy kind-7 profile zones only
     self.hda_info_4a3 = None
@@ -387,6 +415,7 @@ class CarState(CarStateBase):
     self.navi_stub_09a = None
     self.navi_tbt_2a3 = None
     self.vehicleNaviTbtAnchorKey = None
+    self._tbt_decode_key = self._tbt_decoded = None
     self.vehicleNaviTbtAnchorDist = 0.0
     self.vehicleNaviTbtAnchorOdom = 0.0
     self.vehicleNaviCarPlayTbtKey = None
@@ -478,6 +507,9 @@ class CarState(CarStateBase):
     self.op_params.put_bool("HyundaiCameraSccHint", False)
 
     self.main_enabled = True if self.op_params.get_int("AutoEngage") == 2 else False
+    # MODE 버튼으로 순정 리미트(SLD)를 고르면 openpilot 크루즈 메인도 끈다(일반 CAN, 옵션·기본 꺼짐).
+    self.mode_limiter_sync = self.op_params.get_int("ModeLimiterSync") == 1
+    self.sld_main_down = False
     # The APRK ack watch (_update_aprk) adds optional SPAS1/SPAS2/APRK_DIAG_RESP parser entries, so it runs only when
     # CANFD_BLINKER_KICK is set (CanfdBlinkerKick on at fingerprint time, KICK_CARS, camera-SCC harness: interface.py);
     # without it the parsers stay exactly as in carrot-wip. Like panda's Kick allowlist, it follows the next start.
@@ -576,8 +608,9 @@ class CarState(CarStateBase):
       ecu_disabled = True
 
 
+    clu11_cruise = any(cfg.safetyParam & HyundaiSafetyFlags.CLU11_CRUISE_BUTTONS for cfg in CP.safetyConfigs)
     self.HAS_LFA_BUTTON, self.CRUISE_BUTTON_ALT, self.CRUISE_BUTTON_LFA = (
-      _get_legacy_button_capabilities(fingerprints[0])
+      _get_legacy_button_capabilities(fingerprints[0], clu11_cruise=clu11_cruise)
     )
 
     cam_bus = CanBus(CP).CAM
@@ -590,6 +623,10 @@ class CarState(CarStateBase):
 
     self.cp_bsm = None
     self.time_zone = "UTC"
+    if self.LOCAL_TIME and CP.flags & HyundaiFlags.CANFD:
+      # Warm the first LOCAL_TIME conversion before the control loop. A non-UTC
+      # offset exercises timestamp's UTC conversion without loading a zone file.
+      datetime(2000, 1, 1, tzinfo=timezone(timedelta(hours=1))).timestamp()
 
     self.cp = None
     self.cp_cam = None
@@ -615,6 +652,20 @@ class CarState(CarStateBase):
     if self.CRUISE_BUTTON_ALT:
       return cp.vl_all["CRUISE_BUTTON_ALT"]["CruiseSwMain"]
     return cp.vl_all["CLU11"]["CF_Clu_CruiseSwMain"]
+
+  def _update_legacy_main_enabled(self, cp, prev_main_button, main_button):
+    # Some MODE switches select the stock limiter with a separate CLU11 pulse.
+    # Track it even when main wins, so a held button cannot cancel on the next frame.
+    limiter_pressed = False
+    if self.mode_limiter_sync and self.CP.openpilotLongitudinalControl and not self.CRUISE_BUTTON_ALT:
+      for value in cp.vl_all["CLU11"]["CF_Clu_SldMainSW"]:
+        limiter_pressed |= bool(value) and not self.sld_main_down
+        self.sld_main_down = bool(value)
+
+    if prev_main_button == 0 and main_button != 0:
+      self.main_enabled = not self.main_enabled
+    elif limiter_pressed:
+      self.main_enabled = False
 
   def _update_canfd_main_enabled(self, cruise_button, main_button_released):
     if cruise_button in (Buttons.RES_ACCEL, Buttons.SET_DECEL) and self.CP.openpilotLongitudinalControl:
@@ -810,6 +861,8 @@ class CarState(CarStateBase):
               add_and_cache(self.cp, CANFD_NAVI_STUB_MSG, "navi_stub_09a")
               add_and_cache(self.cp, CANFD_NAVI_TBT_MSG, "navi_tbt_2a3")
             else:
+              if self.navi_ramp_msg is not None:
+                add_and_cache(self.cp, self.navi_ramp_msg, "navi_ramp_098")
               add_and_cache(self.cp, LEGACY_NAVI_SEGMENT_4B5_MSG, "navi_segment_4b5")
               add_and_cache(self.cp, LEGACY_NAVI_POSITION_4DE_MSG, "navi_position_4de")
               add_and_cache(self.cp, LEGACY_NAVI_PROSHORT_MSG, "navi_proshort_094")
@@ -1024,9 +1077,8 @@ class CarState(CarStateBase):
       scc_warning = cp_cruise.vl["SCC12"]["TakeOverReq"] == 1  # sometimes only SCC system shows an FCW
       aeb_braking = cp_cruise.vl[aeb_src]["CF_VSM_DecCmdAct"] != 0 or cp_cruise.vl[aeb_src][aeb_sig] != 0
       if self.CP.carFingerprint == CAR.HYUNDAI_CASPER_EV and aeb_src == "FCA11":
-        fca_fault = cp_cruise.vl["FCA11"]["FCA_Failinfo"] != 0 or cp_cruise.vl["FCA11"]["FCA_Status"] == 3
-        ret.stockSccFault = fca_fault
-        if fca_fault:
+        self.casper_scc_monitor.update(cp_cruise, ret)
+        if ret.stockFcaFault:
           aeb_warning = False
           aeb_braking = False
       ret.stockFcw = (aeb_warning or scc_warning) and not aeb_braking
@@ -1068,6 +1120,8 @@ class CarState(CarStateBase):
       speedLimitCam = cp.vl["Navi_HU"]["SpeedLim_Nav_Cam"]
       ret.speedLimit = speedLimit if speedLimit < 255 and speedLimitCam == 1 else 0
       speed_limit_cam = speedLimitCam == 1
+      if self.CP.extFlags & HyundaiExtFlags.NAVI_LIMIT_DISPLAY:
+        self.navi_road_limit = _cluster_road_limit(cp, cp_cam, speedLimit)
     else:
       ret.speedLimit = 0
       ret.speedLimitDistance = 0
@@ -1075,8 +1129,7 @@ class CarState(CarStateBase):
 
     self.update_speed_limit(ret, speed_limit_cam)
 
-    if prev_main_buttons == 0 and self.main_buttons[-1] != 0:
-      self.main_enabled = not self.main_enabled
+    self._update_legacy_main_enabled(cp, prev_main_buttons, self.main_buttons[-1])
 
     ret.vehicleGps = self.vehicle_gps.update(cp, ret.vEgoRaw, ret.gearShifter == GearShifter.reverse)
     return ret
@@ -1286,7 +1339,7 @@ class CarState(CarStateBase):
         desired_cluster_kph = min(desired_cluster_kph, self.speedcam_v_cruise)
       navi_speed = desired_cluster_kph / safety_factor
       if navi_speed > section_speed:
-        ret.vehicleNaviSpeed = navi_speed
+        ret.vehicleNaviSpeed = float(navi_speed)
 
     # Preserve spot deceleration for start, intermediate, and end cameras so cameras are passed
     # at limit * safety_factor while allowing flexible speed inside the section.
@@ -2073,7 +2126,13 @@ class CarState(CarStateBase):
       return False
     pending = self._vehicle_navi_carplay_tbt_pending(navi_tbt, ts)
     ret.vehicleNaviTurnSource = 1  # Explicit TBT owns even unknown/cancel/pending icons.
-    decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+    # Only decoding is receipt-bound. Freshness, CarPlay pending, odometry
+    # and roundabout transitions still run on every control tick.
+    decode_key = (ts, dat, link_class)
+    if decode_key != self._tbt_decode_key:
+      self._tbt_decoded = self._decode_vehicle_navi_tbt(navi_tbt, link_class)
+      self._tbt_decode_key = decode_key
+    decoded = self._tbt_decoded
     if decoded is not None and decoded["display_type"] in VEHICLE_NAVI_STOCK_ROUNDABOUT_TYPES and not self.canfd_ev4_navi:
       decoded = None
     if pending or decoded is None:
@@ -2092,7 +2151,7 @@ class CarState(CarStateBase):
                   previous[2] <= VEHICLE_NAVI_ROUNDABOUT_ENTRY_MAX_M and link_class == VEHICLE_NAVI_ROUNDABOUT_LINK_CLASS)
       exiting = previous[1] == 0x43 and raw_dist < previous[2] + VEHICLE_NAVI_ROUNDABOUT_NEW_TURN_JUMP_M
       if raw_dist <= VEHICLE_NAVI_ROUNDABOUT_EXIT_MAX_M and (entering or exiting):
-        decoded["turn_info"] = 10
+        decoded = {**decoded, "turn_info": 10}
     key = (decoded["turn_info"], decoded["display_type"], int(round(raw_dist)), decoded["carplay"])
     if key != previous:
       # Only a genuine step-down of the same maneuver marks a rounding boundary; a fresh or changed maneuver
@@ -2606,14 +2665,7 @@ class CarState(CarStateBase):
 
   @staticmethod
   def _vehicle_navi_curve_timestamp(cp, name):
-    layouts = {
-      CANFD_NAVI_PROSHORT_MSG: (0x094, 32), CANFD_NAVI_RAMP_MSG: (0x098, 16),
-      CANFD_NAVI_STUB_MSG: (0x09A, 24), CANFD_NAVI_SEGMENT_MSG: (0x099, 24),
-      LEGACY_NAVI_PROSHORT_MSG: (0x4BA, 8), LEGACY_NAVI_PROSHORT_4B7_MSG: (0x4B7, 8),
-      LEGACY_NAVI_RAMP_4B0_MSG: (0x4B0, 8), LEGACY_NAVI_STUB_MSG: (0x4BF, 8),
-      "NEW_MSG_4B9": (0x4B9, 8), "HDA_INFO_4A3": (0x4A3, 8), CANFD_HDA_INFO_MSG: (0x364, 16),
-    }
-    address, size = layouts[name]
+    address, size = NAVI_CURVE_LAYOUTS[name]
     if len(cp.dat.get(address, b"")) != size:
       return 0
     stamp = CarState._vehicle_navi_message_timestamp(cp, name)
@@ -2789,8 +2841,9 @@ class CarState(CarStateBase):
             # When live 0x364 is streaming, also require confirmed start-gate passage
             # (or an already entered 0x094 section) so non-section caution alerts and
             # mid-section merges cannot falsely latch section enforcement.
-            status_confirmed = getattr(self, "ev4NaviStatus", None) == (event[1], EV4_NAVI_SECTION_ALERT)
-            if status_confirmed and self.canfd_ev4_navi and hda_fresh:
+            status_confirmed = (self.canfd_ev4_navi and
+                                getattr(self, "ev4NaviStatus", None) == (event[1], EV4_NAVI_SECTION_ALERT))
+            if status_confirmed and hda_fresh:
               ev4_sec = getattr(self, "ev4Section", None)
               ev4_entered = (ev4_sec is not None and ev4_sec.get("entered") and
                              abs(ev4_sec["speed"] - event[1]) < 1.0)
@@ -2908,12 +2961,13 @@ class CarState(CarStateBase):
     self.vehicleNaviEvents = self.vehicleNaviEvents[:VEHICLE_NAVI_MAX_EVENTS]
 
   def _update_vehicle_navi_events(self, cp, ret, speed_limit_cam, cp_alt=None):
-    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt)
+    hda_state = self._vehicle_navi_hda_state(cp)
+    camera_active = self._update_vehicle_navi_events_and_speed(cp, ret, speed_limit_cam, cp_alt, hda_state)
     # Geometry-derived turns are an ATC input only. Publish after existing
     # section/bump/ramp decisions, which require their original explicit TBT.
     turn_receiver = getattr(self, 'navi_turn', None)
     if turn_receiver is not None:
-      link_class, _, hda_fresh = self._vehicle_navi_hda_state(cp)
+      link_class, _, hda_fresh = hda_state
       turn = turn_receiver.update(cp, self.totalDistance, hda_fresh=hda_fresh, link_class=link_class,
                                   tbt_present=ret.vehicleNaviTurnSource == 1)
       if ret.vehicleNaviTurnSource == 0:
@@ -2922,7 +2976,7 @@ class CarState(CarStateBase):
           ret.vehicleNaviTurnInfo, ret.vehicleNaviTurnDistance = turn
     return camera_active
 
-  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt=None):
+  def _update_vehicle_navi_events_and_speed(self, cp, ret, speed_limit_cam, cp_alt, hda_state):
     ret.speedBumpDistance = 0.0
     ret.schoolZoneActive = False
     ret.vehicleNaviActive = False
@@ -2951,7 +3005,7 @@ class CarState(CarStateBase):
     ret.vehicleNaviTurnDisplayType = 0
     ret.vehicleNaviTurnSource = 0
     now_ns = getattr(cp, "_last_update_nanos", 0)
-    link_class, frw_info, hda_fresh = self._vehicle_navi_hda_state(cp)
+    link_class, frw_info, hda_fresh = hda_state
     hda_map_cam = hda_fresh and self.hda_info_4a3 is not None and int(self.hda_info_4a3.get("MapSource", 0)) == 2
     raw_hda_spd = int(self.hda_info_4a3.get("SPEED_LIMIT", 0)) if (hda_fresh and self.hda_info_4a3 is not None) else 0
     hda_spd_kph = raw_hda_spd * (1.0 if self.is_metric else CV.MPH_TO_KPH) if 0 < raw_hda_spd < 255 else 0.0
@@ -2960,13 +3014,13 @@ class CarState(CarStateBase):
     if self.canfd_wrapped_navi:
       self._update_pv5_navi_section(cp, cp_alt)
     self._update_ev4_navi_status(cp, cp_alt)
-    profile_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)
+    primary_timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg)
     profile_4b8_timestamp = 0
     if len(cp.dat.get(0x4b8, b"")) == 8:
       # The address alone is insufficient: other CAN-FD payload sizes must
       # not be decoded as this legacy profile, on any vehicle model.
       profile_4b8_timestamp = self._vehicle_navi_message_timestamp(cp, LEGACY_NAVI_PROFILE_4B8_MSG)
-      profile_timestamp = max(profile_timestamp, profile_4b8_timestamp)
+    profile_timestamp = max(primary_timestamp, profile_4b8_timestamp)
     hda_timestamp = self._vehicle_navi_message_timestamp(cp, self.hda_info_msg) if (self.canfd_wrapped_navi or self.canfd_ev4_navi) else 0
     self.vehicleNaviAvailable = self.vehicleNaviAvailable or profile_timestamp > 0 or hda_timestamp > 0 or self.vehicleNaviSpeedZoneActive
     ret.vehicleNaviAvailable = self.vehicleNaviAvailable
@@ -2997,11 +3051,14 @@ class CarState(CarStateBase):
       timestamp = self._vehicle_navi_message_timestamp(cp, self.navi_segment_msg)
       # Both legacy 0x4B9 and wrapped 0x099 send all-FF padding after sparse
       # route updates. It neither invalidates the route nor renews its timeout.
-      empty_segment = all(
-        int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8))
-      if timestamp > 0 and not empty_segment:
-        self.vehicleNaviSegment4b9Seen = True
-      if timestamp > self.vehicleNaviSegmentTimestamp and not empty_segment:
+      # A first 4B9 also establishes ownership after a newer 4B5.
+      new_segment = timestamp > self.vehicleNaviSegmentTimestamp
+      if new_segment or (timestamp > 0 and not self.vehicleNaviSegment4b9Seen):
+        if all(int(self.navi_segment_4b9.get(f"BYTE_{i + 1}", 0)) == 0xff for i in range(8)):
+          new_segment = False
+        else:
+          self.vehicleNaviSegment4b9Seen = True
+      if new_segment:
         self.vehicleNaviSegmentTimestamp = timestamp
         segment = self._decode_vehicle_navi_segment(self.navi_segment_4b9)
         if self._vehicle_navi_curve_timestamp(cp, self.navi_segment_msg):
@@ -3198,12 +3255,15 @@ class CarState(CarStateBase):
 
     # Both addresses use the same policy. Consume each new profile once and
     # in timestamp order so an older alternate cannot overwrite a newer zone.
-    profiles = (
-      (self._vehicle_navi_message_timestamp(cp, self.navi_profile_msg), self.navi_profile_4be, "vehicleNaviProfileTimestamp"),
-      (profile_4b8_timestamp, self.navi_profile_4b8, "vehicleNaviProfile4b8Timestamp"),
-    )
-    for timestamp, values, timestamp_attr in sorted(profiles, key=lambda profile: profile[0]):
-      if values is not None and timestamp > getattr(self, timestamp_attr):
+    profiles = []
+    if primary_timestamp > self.vehicleNaviProfileTimestamp:
+      profiles.append((primary_timestamp, self.navi_profile_4be, "vehicleNaviProfileTimestamp"))
+    if profile_4b8_timestamp > self.vehicleNaviProfile4b8Timestamp:
+      profiles.append((profile_4b8_timestamp, self.navi_profile_4b8, "vehicleNaviProfile4b8Timestamp"))
+    if len(profiles) == 2 and profile_4b8_timestamp < primary_timestamp:
+      profiles.reverse()
+    for timestamp, values, timestamp_attr in profiles:
+      if values is not None:
         setattr(self, timestamp_attr, timestamp)
         self._handle_vehicle_navi_profile(values, timestamp, ret, speed_limit_cam, on_controlled_access_road,
                                           hda_fresh=hda_fresh, now_ns=now_ns)
@@ -3696,6 +3756,12 @@ class CarState(CarStateBase):
 
     if self.canfd_wrapped_navi:
       speed_limit_cam = self._update_pv5_camera_warning(cp, cp_alt)
+    elif (self.CP.carFingerprint == CAR.GENESIS_GV80_PE and self.is_metric and ret.speedLimit == 0 and
+          self._pv5_navi_message_fresh(cp, cp_alt, CANFD_NAVI_STATUS_MSG, 0x380, 24)):
+      # A-CAN 0x380/24B byte 12 carries cluster speed limit (km/h) as fallback when 0x4A3 reports 0.
+      status_limit = cp_alt.dat.get(0x380, b"")[12]
+      if 0 < status_limit < 255:
+        ret.speedLimit = status_limit
 
     ret.gearStep = cp.vl["GEAR"]["GEAR_STEP"] if self.GEAR else 0
     if 1 <= ret.gearStep <= 8 and ret.gearShifter == GearShifter.unknown:
@@ -3703,7 +3769,7 @@ class CarState(CarStateBase):
     if self.GEAR_ALT:
       gear_step_alt = int(cp.vl["GEAR_ALT"]["GEAR_STEP"])
       ret.gearStep = gear_step_alt
-      if self.CP.carFingerprint == CAR.GENESIS_GV80 and not (ret.gearShifter == GearShifter.drive and 1 <= gear_step_alt <= 8):
+      if self.CP.carFingerprint in (CAR.GENESIS_GV80, CAR.GENESIS_GV80_PE) and not (ret.gearShifter == GearShifter.drive and 1 <= gear_step_alt <= 8):
         ret.gearStep = 0
 
     lane_info = self.cam_0x2a4 if self.cam_0x2a4 is not None else self.cam_0x362
@@ -3842,6 +3908,9 @@ class CarState(CarStateBase):
         (LEGACY_NAVI_STUB_MSG, math.nan),
       ]
       alt_msgs = []
+      if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+        msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
+        alt_msgs.append((CANFD_NAVI_STATUS_MSG, math.nan))
     msgs.append((LEGACY_NAVI_PROFILE_4B8_MSG, math.nan))
     if not (CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       # TODO: this can be removed once we add dynamic support to vl_all
@@ -3850,11 +3919,15 @@ class CarState(CarStateBase):
       ]
 
     CAN = CanBus(CP)
-    tbt_dbc = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else None
-    pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=tbt_dbc))
+    pt_overlay = CANFD_NAVI_TBT_DBC if ev4_navi or wrapped_navi else (
+      GV80_PE_DBC if CP.carFingerprint == CAR.GENESIS_GV80_PE else None
+    )
+    pt_parser = register_vehicle_gps(CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CAN.ECAN, dbc_overlay=pt_overlay))
     # Validate route, turn and liveness frame sizes before they enter vl_all,
     # including malformed frames followed by a valid frame in the same batch.
     nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
+    if CP.carFingerprint == CAR.GENESIS_GV80_PE:
+      nav_addresses += (0x4DC,)
     for address in nav_addresses:
       pt_parser.message_states[address].enforce_size = True
     if CP.extFlags & HyundaiExtFlags.EV_MODE_STATUS_230:

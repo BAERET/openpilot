@@ -1,6 +1,7 @@
 import os
 import platform
 import importlib.util
+from functools import cache
 
 from openpilot.cereal import car
 from openpilot.common.params import Params
@@ -59,6 +60,13 @@ def qcomgps(started: bool, params: Params, CP: car.CarParams) -> bool:
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
+@cache
+def jetlink_at_startup() -> bool:
+  return "JETLINK_TRANSPORT" in os.environ or os.path.lexists("/data/jetlink-transport") or Params().get_int("JetlinkTransport") != 3
+
+def jetlink_enabled(started: bool, params: Params, CP: car.CarParams) -> bool:
+  return jetlink_at_startup()
+
 def only_onroad(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started
 
@@ -84,8 +92,9 @@ def enable_dm(started, params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
 
 def enable_dm_model(started, params, CP: car.CarParams) -> bool:
-  return (started and params.get_bool("DriverMonitoringEnabled") and
-          not params.get_bool("DriverMonitoringSessionDisabled")) or params.get_bool("IsDriverViewEnabled")
+  # The three-CANCEL session marker only pauses inference inside dmonitoringmodeld (dm_session_pause.py):
+  # restarting the process mid-drive forks this manager, which froze its loop 1-24 s on the C4 (12-14 rlogs).
+  return (started and params.get_bool("DriverMonitoringEnabled")) or params.get_bool("IsDriverViewEnabled")
 
 #def enable_connect(started, params, CP: car.CarParams) -> bool:
 #  return params.get_int("EnableConnect") > 0
@@ -93,6 +102,11 @@ def enable_dm_model(started, params, CP: car.CarParams) -> bool:
 def enable_xiaoge_data(started, params, CP: car.CarParams) -> bool:
   # Manager additionally waits for this onroad session's healthy startup.
   return started and params.get_bool("ShareData")
+
+def enable_obd_ble(started, params, CP: car.CarParams) -> bool:
+  # OBD is on while a dongle is picked on the Carrot Web Bluetooth page (ObdBleAddress); "unused"/Delete clears it.
+  # Onroad only: offroad stops obdd, which releases the BLE dongle for the phone app.
+  return started and bool(params.get("ObdBleAddress"))
 
 def cluster_hud_active(params: Params) -> bool:
   try:
@@ -103,7 +117,9 @@ def cluster_hud_active(params: Params) -> bool:
 def enable_webrtc(started, params, CP: car.CarParams) -> bool:
   # Cluster HUD and Carrot Vision can consume the road camera concurrently.
   # The web encoder remains idle until a Carrot Vision session requests it.
-  return params.get_bool("CarrotVisionEnabled")
+  # The native web owns its own camera/encoder. Follow the running server,
+  # not a selection the user may be editing for the next boot.
+  return params.get_bool("CarrotVisionEnabled") and not (CARROT_WEB_EXTERNAL and os.path.isdir("/dev/shm/carrot_web_native"))
 
 def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started and params.get_bool("HardwareC3xLite")
@@ -135,7 +151,7 @@ procs = [
 
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad),
   PythonProcess("signalcolord", "openpilot.selfdrive.modeld.signal_color_shadow", signal_color_observer, spawn=True),
-  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
+  PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", jetlink_enabled, enabled=TICI, restart_if_crash=True),
   PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", enable_dm_model, enabled=(WEBCAM or not PC)),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", only_onroad, enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),
@@ -165,7 +181,9 @@ procs = [
   PythonProcess("radard", "openpilot.selfdrive.carrot.radar.radard_dpath", only_onroad),
   PythonProcess("radarcan", "openpilot.selfdrive.carrot.radar.radarcan", only_onroad),
   PythonProcess("hardwared", "openpilot.system.hardware.hardwared", always_run),
-  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run, enabled=TICI and HARDWARE.get_device_type() != "tici"),
+  # One PPP owner. AGNOS 20.8 runs the modem daemon as a system service.
+  PythonProcess("modem", "openpilot.system.hardware.tici.modem", always_run,
+                enabled=TICI and HARDWARE.get_device_type() != "tici" and not os.path.isfile("/usr/lib/systemd/system/modem.service")),
   PythonProcess("tombstoned", "openpilot.system.tombstoned", always_run, enabled=not PC),
   PythonProcess("updated", "openpilot.system.updated.updated", enable_updated, enabled=not PC),
   #PythonProcess("uploader", "openpilot.system.loggerd.uploader", enable_connect),
@@ -186,6 +204,7 @@ procs = [
   PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),
 
   PythonProcess("carrot_server", "openpilot.selfdrive.carrot.carrot_server", always_run, enabled=not CARROT_WEB_EXTERNAL),
+  PythonProcess("carrot_assist", "openpilot.selfdrive.carrot.assistant_publisher", only_onroad, restart_if_crash=True),
   PythonProcess("carrot_bluetooth", "openpilot.selfdrive.carrot.bluetooth.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("cweb_push", "openpilot.selfdrive.carrot.cweb_push", always_run, enabled=not PC),
   PythonProcess("carrot_cluster", "openpilot.selfdrive.carrot.cluster_autorun", enable_cluster_hud, restart_if_crash=True),
@@ -194,6 +213,8 @@ procs = [
   # Starts after onroad readiness, when manager already has live IPC mappings.
   # Launch a fresh interpreter instead of forking that running manager state.
   PythonProcess("xiaoge_data", "openpilot.selfdrive.carrot.xiaoge_data", enable_xiaoge_data, spawn=True),
+  # BLE ELM327 OBD dongle -> obdData (display/logging only). Can start mid-drive, so a fresh interpreter like xiaoge_data.
+  PythonProcess("obdd", "openpilot.selfdrive.carrot.obd.obdd", enable_obd_ble, enabled=TICI, spawn=True),
 
   # C3x lite has no speaker; mirror alerts to the GPIO buzzer instead.
   PythonProcess("beep", "openpilot.selfdrive.controls.beep", c3x_lite, enabled=TICI),

@@ -1,7 +1,7 @@
 from collections import deque
 
 import numpy as np
-from opendbc.car.hyundai.scalar import clip_float
+from opendbc.car.hyundai.scalar import clip_float, interp_float
 from opendbc.can import CANPacker
 from opendbc.car import Bus, CanData, DT_CTRL, apply_driver_steer_torque_limits, common_fault_avoidance, make_tester_present_msg, structs, \
   apply_std_steer_angle_limits
@@ -111,20 +111,20 @@ def rate_limit(x, x_last, lo, hi):
 
 
 def calculate_canfd_jerk_limits(accel: float, jerk: float, tracking_error: float = 0.0) -> tuple[float, float]:
-  jerk_u = np.clip(jerk * 2.0, CANFD_JERK_UPPER_MIN, CANFD_JERK_LIMIT_MAX)
-  jerk_l_mpc = np.clip(-jerk * 4.0, 1.0, CANFD_JERK_LIMIT_MAX)
+  jerk_u = clip_float(jerk * 2.0, CANFD_JERK_UPPER_MIN, CANFD_JERK_LIMIT_MAX)
+  jerk_l_mpc = clip_float(-jerk * 4.0, 1.0, CANFD_JERK_LIMIT_MAX)
 
   # A clearly positive jerk means the plan is releasing deceleration. In that case, or when
   # the vehicle is already tracking the request, return to the historical jerk-based
   # limit immediately instead of allowing acceleration demand alone to hold braking.
   assist_ratio = 0.0
   if jerk <= CANFD_JERK_RELEASE_THRESHOLD:
-    assist_ratio = np.clip((tracking_error - CANFD_JERK_ERROR_DEADBAND) / CANFD_JERK_ERROR_FULL_SCALE, 0.0, 1.0)
+    assist_ratio = clip_float((tracking_error - CANFD_JERK_ERROR_DEADBAND) / CANFD_JERK_ERROR_FULL_SCALE, 0.0, 1.0)
 
   decel_request = max(0.0, -accel)
-  jerk_l_feedforward = np.interp(decel_request, CANFD_JERK_LOWER_ACCEL_BP, CANFD_JERK_LOWER_LIMIT_V)
+  jerk_l_feedforward = interp_float(decel_request, CANFD_JERK_LOWER_ACCEL_BP, CANFD_JERK_LOWER_LIMIT_V)
   jerk_l_assist = 1.0 + assist_ratio * (jerk_l_feedforward - 1.0)
-  jerk_l = np.clip(max(jerk_l_mpc, jerk_l_assist), 1.0, CANFD_JERK_LIMIT_MAX)
+  jerk_l = clip_float(max(jerk_l_mpc, jerk_l_assist), 1.0, CANFD_JERK_LIMIT_MAX)
   return float(jerk_u), float(jerk_l)
 
 def apply_steer_angle_limits_physics(desired_sw_deg: float,
@@ -143,7 +143,7 @@ def apply_steer_angle_limits_physics(desired_sw_deg: float,
     model_y_std_1s = float(model_v2.position.yStd[10])
     if np.isfinite(model_y_std_1s) and model_y_std_1s >= 0.0:
       y_std_1s = model_y_std_1s
-  max_sw_rate_deg_per_tick = float(np.interp(y_std_1s, [0.1, 0.2, 0.4], [2.0, 1.5, 0.8]))
+  max_sw_rate_deg_per_tick = interp_float(y_std_1s, (0.1, 0.2, 0.4), (2.0, 1.5, 0.8))
   v = max(float(v_ego), 1.0)
 
   target_sw = clip_float(desired_sw_deg, -steer_sw_max_deg, steer_sw_max_deg)
@@ -151,9 +151,8 @@ def apply_steer_angle_limits_physics(desired_sw_deg: float,
     # Keep low/mid-speed angle commands quieter without reducing LKAS_ANGLE_MAX_TORQUE.
     # Allow the angle, but slow the arrival: 0~15 kph ramps 0.8->1.1 deg/tick,
     # then 15~40 kph tapers 1.1->0.8 deg/tick. Above 40 kph, physics limits take over.
-    low_mid_speed_cap = float(np.interp(v_ego,
-                                        [0.0, LOW_SPEED_ANGLE_RATE_RAMP_SPEED, MID_SPEED_ANGLE_RATE_LIMIT_SPEED],
-                                        [0.8, 1.1, 0.8]))
+    low_mid_speed_cap = interp_float(v_ego, (0.0, LOW_SPEED_ANGLE_RATE_RAMP_SPEED, MID_SPEED_ANGLE_RATE_LIMIT_SPEED),
+                                     (0.8, 1.1, 0.8))
     max_sw_rate_deg_per_tick = min(max_sw_rate_deg_per_tick, low_mid_speed_cap)
 
   target_rw = target_sw / steer_ratio
@@ -368,7 +367,7 @@ class CarController(CarControllerBase):
 
     self.runtime_timing.mark('hyundai_template')
     if self.frame % 50 == 0:
-      params = Params()
+      params = getattr(CS, 'control_params', None) or Params()
       self.max_angle_frames = params.get_int("MaxAngleFrames")
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
@@ -500,11 +499,7 @@ class CarController(CarControllerBase):
     self.pre_override_frames = self.pre_override_frames + 1 if pre_override_candidate else 0
     pre_override_yield = 0.0
     if self.pre_override_frames >= PRE_OVERRIDE_CONFIRM_FRAMES:
-      pre_override_yield = float(np.interp(
-        predicted_torque_ratio,
-        [PRE_OVERRIDE_START_RATIO, PRE_OVERRIDE_FULL_RATIO],
-        [0.0, 1.0],
-      ))
+      pre_override_yield = interp_float(predicted_torque_ratio, (PRE_OVERRIDE_START_RATIO, PRE_OVERRIDE_FULL_RATIO), (0.0, 1.0))
     recovery_allowed = False
 
     if CS.out.steeringPressed:
@@ -539,16 +534,12 @@ class CarController(CarControllerBase):
         if np.isfinite(model_y_std_1s) and model_y_std_1s >= 0.0:
           y_std_1s = model_y_std_1s
 
-      recovery_time = float(np.interp(y_std_1s, [0.1, 0.2, 0.3, 0.4], [0.5, 0.8, 1.5, 3.0]))
-      recovery_time = max(recovery_time, float(np.interp(
-        self.repeated_override_count,
-        [0, 1, 2, 3],
-        [0.1, 1.0, 2.0, 3.0],
-      )))
+      recovery_time = interp_float(y_std_1s, (0.1, 0.2, 0.3, 0.4), (0.5, 0.8, 1.5, 3.0))
+      recovery_time = max(recovery_time, interp_float(self.repeated_override_count, (0, 1, 2, 3), (0.1, 1.0, 2.0, 3.0)))
       base_rate_up = (self.angle_max_torque - self.params.ANGLE_MIN_TORQUE) * DT_CTRL / recovery_time
 
       # During recovery, taper the rate to zero. Only steeringPressed can reduce authority.
-      torque_delta = base_rate_up * float(np.interp(torque_ratio, [0.6, 0.8], [1.0, 0.0]))
+      torque_delta = base_rate_up * interp_float(torque_ratio, (0.6, 0.8), (1.0, 0.0))
     self.lkas_max_torque = clip_float(self.lkas_max_torque + torque_delta, self.params.ANGLE_MIN_TORQUE, angle_torque_cap)
 
     if not CS.out.steeringPressed and self.recovering_from_override and self.lkas_max_torque >= self.angle_max_torque:
@@ -701,7 +692,7 @@ class CarController(CarControllerBase):
         self.canfd_toggle_adas(CC, CS)
       self.runtime_timing.mark('hyundai_canfd_lateral')
       if self.CP.openpilotLongitudinalControl:
-        hud_lateral = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
+        hud_lead = self.display_lead_lateral.update(getattr(CS, "radarState", None), getattr(CS, "modelV2", None))
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
         self.hyundai_jerk.check_carrot_cruise(CC, CS, hud_control, stopping, accel, actuators.aTarget)
         self.runtime_timing.mark('hyundai_jerk')
@@ -710,7 +701,7 @@ class CarController(CarControllerBase):
           can_sends.extend(hyundaicanfd.create_ccnc_messages(
             self.CP, self.packer, self.CAN, self.frame, CC, CS, hud_control, apply_angle,
             left_lane_warning, right_lane_warning, self.enable_corner_radar, stopping,
-            self.canfd_debug, self.paddle_mode, hud_lateral=hud_lateral, now_nanos=now_nanos,
+            self.canfd_debug, self.paddle_mode, hud_lead=hud_lead, now_nanos=now_nanos,
           ))
           if hda2:
             can_sends.extend(hyundaicanfd.create_adrv_messages(self.CP, self.packer, self.CAN, self.frame))
@@ -726,7 +717,7 @@ class CarController(CarControllerBase):
             if not getattr(CS, "stock_adopt_pending", False):
               msg, self.accel_value_last = hyundaicanfd.create_acc_control_scc2(
                 self.packer, self.CAN, CC.enabled, self.accel_value_last, accel, stopping, CC.cruiseControl.override,
-                set_speed_in_units, hud_control, self.hyundai_jerk, CS, self.canfd_stopping, hud_lateral=hud_lateral,
+                set_speed_in_units, hud_control, self.hyundai_jerk, CS, self.canfd_stopping, hud_lead=hud_lead,
               )
             if msg is not None:
               can_sends.append(msg)
@@ -762,6 +753,12 @@ class CarController(CarControllerBase):
       if self.CP.carFingerprint in CAN_GEARS["send_mdps12"] and CS.mdps12 is not None:  # send mdps12 to LKAS to prevent LKAS error
         can_sends.append(hyundaican.create_mdps12(self.packer, self.frame, CS.mdps12))
 
+      # Compute once for both the 50 Hz SCC11 and 20 Hz LFAHDA_MFC outputs.
+      hda_set_speed, camera_act = 0, None
+      if (self.CP.extFlags & HyundaiExtFlags.NAVI_LIMIT_DISPLAY and camera_scc and
+          self.CP.flags & HyundaiFlags.SEND_LFA and self.CP.openpilotLongitudinalControl and self.pedal_interceptor is None):
+        hda_set_speed, camera_act = hyundaican.navi_limit_display(CC.enabled, CS, hud_control, set_speed_in_units)
+
       casper_ev = self.CP.carFingerprint == CAR.HYUNDAI_CASPER_EV
       if self.frame % 2 == 0 and self.CP.openpilotLongitudinalControl and self.pedal_interceptor is None:
         self.hyundai_jerk.make_jerk(self.CP, CS, accel, actuators, hud_control)
@@ -772,7 +769,7 @@ class CarController(CarControllerBase):
 
           can_sends.extend(hyundaican.create_acc_commands_scc(self.packer, CC.enabled, accel, self.hyundai_jerk, int(self.frame / 2),
                                                           hud_control, set_speed_in_units, stopping,
-                                                          CC.cruiseControl.override, casper_ev, CS, self.soft_hold_mode))
+                                                          CC.cruiseControl.override, casper_ev, CS, self.soft_hold_mode, camera_act=camera_act))
         else:
           can_sends.extend(hyundaican.create_acc_commands(self.packer, CC.enabled, accel, self.hyundai_jerk, int(self.frame / 2),
                                                 hud_control, set_speed_in_units, stopping,
@@ -781,7 +778,7 @@ class CarController(CarControllerBase):
 
       # 20 Hz LFA MFA message
       if self.frame % 5 == 0 and self.CP.flags & HyundaiFlags.SEND_LFA.value:
-        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, self.blinking_signal))
+        can_sends.append(hyundaican.create_lfahda_mfc(self.packer, CC, self.blinking_signal, hda_set_speed))
 
       # 5 Hz ACC options
       if self.frame % 20 == 0 and self.CP.openpilotLongitudinalControl and self.pedal_interceptor is None:
@@ -1006,7 +1003,7 @@ class HyundaiJerk:
     if carrot_cruise_atc_decel >= 0 and 0 < hud_control.atcDistance < 500:
       carrot_cruise_decel = max(carrot_cruise_decel, carrot_cruise_atc_decel)
     self.carrot_cruise = 0
-    if CS.out.carrotCruise > 0 and not CC.cruiseControl.override:
+    if CS.out.carrotCruise > 0 and not CC.cruiseControl.override and not (CC.longActive and CC.actuators.parallaxActive):
       if CS.softHoldActive == 0 and not stopping:
         if CS.out.vEgo > 10/3.6:
           if carrot_cruise_decel < 0:
@@ -1069,6 +1066,6 @@ class HyundaiJerk:
       else:
         self.jerk_u = min(max(self.jerk_u_min, self.jerk * 2.0), jerk_max_u)
         self.jerk_l = min(max(1.0, -self.jerk * 4.0), jerk_max_l)
-        self.cb_upper = np.clip(0.9 + accel * 0.2, 0, 1.2)
-        self.cb_lower = np.clip(0.8 + accel * 0.2, 0, 1.2)
+        self.cb_upper = clip_float(0.9 + accel * 0.2, 0, 1.2)
+        self.cb_lower = clip_float(0.8 + accel * 0.2, 0, 1.2)
 

@@ -197,7 +197,7 @@ def record_automatic_cancel_requests(sock, automatic_cancel, now, replay, filter
       automatic_cancel.record(event_time, packet.carControl.cruiseControl.cancel)
 
 
-def run_dm2(params, experimental, initial_car_params=None):
+def run_dm2(params, experimental, initial_car_params=None, *, bluetooth=None):
   # Read after process launch: process replay sets the environment before this
   # worker starts, while Python's module cache can predate that environment.
   replay = "REPLAY" in os.environ
@@ -215,7 +215,8 @@ def run_dm2(params, experimental, initial_car_params=None):
   cancel_sequence = CancelPressSequence()
   automatic_cancel = AutomaticCancelFilter()
   filter_automatic_cancel = cancel_echo_filter_required(initial_car_params)
-  bluetooth = CommandReader('attention')
+  if bluetooth is None:
+    bluetooth = CommandReader('attention')
   camera_health = CameraAvailability()
   touch_evidence = SteeringTouchEvidence()
   rk = Ratekeeper(int(1 / DT_DMON), print_delay_threshold=None) if replay else DmRatekeeper(DT_DMON)
@@ -224,8 +225,10 @@ def run_dm2(params, experimental, initial_car_params=None):
   allow_speed_buttons = False
   demo_mode = params.get_bool("IsDriverViewEnabled")
   rhd_saved = params.get_bool("IsRhdDetected")
-  monitoring_enabled = params.get_bool("DriverMonitoringEnabled") and not params.get_bool(SESSION_DISABLED_PARAM)
-  disable_write_pending = False
+  setting_enabled = params.get_bool("DriverMonitoringEnabled")
+  session_disabled = params.get_bool(SESSION_DISABLED_PARAM)
+  monitoring_enabled = setting_enabled and not session_disabled
+  disable_write_pending = enable_write_pending = False
   last_fresh_car_state = -math.inf
   next_mode_check = time.monotonic() + 0.5
   while True:
@@ -235,7 +238,7 @@ def run_dm2(params, experimental, initial_car_params=None):
     if mode_now >= next_mode_check:
       dm.set_experimental(experimental_mode(params))
       next_mode_check = mode_now + 0.5
-    if disable_write_pending or rk.frame % 40 == 0:
+    if disable_write_pending or enable_write_pending or rk.frame % 40 == 0:
       setting_enabled = params.get_bool("DriverMonitoringEnabled")
       session_disabled = params.get_bool(SESSION_DISABLED_PARAM)
       requested_enabled = setting_enabled and not session_disabled
@@ -247,6 +250,13 @@ def run_dm2(params, experimental, initial_car_params=None):
         elif rk.frame % 40 == 0:
           params.put_bool_nonblocking(SESSION_DISABLED_PARAM, True)
         requested_enabled = False
+      elif enable_write_pending:
+        # Same for the re-enable gesture: monitor again at once and retry the clear until it is observable.
+        if not session_disabled:
+          enable_write_pending = False
+        elif rk.frame % 40 == 0:
+          params.put_bool_nonblocking(SESSION_DISABLED_PARAM, False)
+        requested_enabled = setting_enabled
       if requested_enabled and not monitoring_enabled:
         dm = new_driver_monitor(params, experimental_mode(params))
         traffic, inputs = TrafficContext(), InteractionEdges()
@@ -301,10 +311,16 @@ def run_dm2(params, experimental, initial_car_params=None):
         # The disable gesture is deliberately conservative: every received
         # non-CANCEL button event breaks consecutiveness, even where stock-ACC
         # speed-button echoes cannot be distinguished from physical input.
-        if monitoring_enabled and cancel_sequence.update(event_time, physical_buttons):
-          monitoring_enabled = False
-          disable_write_pending = True
-          params.put_bool_nonblocking(SESSION_DISABLED_PARAM, True)
+        # owner 12-13: the same three presses bring a session-disabled DM back for this drive. A DM turned off in
+        # the settings (DriverMonitoringEnabled) is not touched.
+        if cancel_sequence.update(event_time, physical_buttons):
+          if monitoring_enabled:
+            monitoring_enabled = False
+            disable_write_pending, enable_write_pending = True, False
+            params.put_bool_nonblocking(SESSION_DISABLED_PARAM, True)
+          elif setting_enabled and (session_disabled or disable_write_pending):
+            disable_write_pending, enable_write_pending = False, True
+            params.put_bool_nonblocking(SESSION_DISABLED_PARAM, False)
         response |= inputs.update(event_time, sample.gasPressed, sample.brakePressed, sample.steeringPressed, buttons)
       else:
         cancel_sequence.reset_input_stream()
@@ -388,7 +404,9 @@ def main():
   # race the 0.02 Hz carParams publication. Driver View remains nonblocking.
   cp_bytes = params.get("CarParams", block=params.get_bool("IsOnroad"))
   initial_car_params = messaging.log_from_bytes(cp_bytes, car.CarParams) if cp_bytes is not None else None
-  run_dm2(params, experimental_mode(params), initial_car_params)
+  bluetooth = CommandReader('attention')
+  bluetooth.bind_cereal()
+  run_dm2(params, experimental_mode(params), initial_car_params, bluetooth=bluetooth)
 
 
 if __name__ == '__main__':

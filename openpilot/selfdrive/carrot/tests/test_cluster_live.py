@@ -81,6 +81,32 @@ def test_live_deceleration_override_presents_navigation_origin(desired_source, e
   assert decorated.cruise_override_color_mode == expected_mode
 
 
+@pytest.mark.parametrize(("reason", "turn", "label", "mode"), (
+  ("atc", 1, "turn", 4), ("atc", 2, "turn", 4), ("atc", 3, "fork", 4), ("hda_atc", 4, "fork", 3),
+  ("hda_atc", 7, "uturn", 3), ("atc", 8, "atc", 4), ("atc2", 7, "atc2", 4),
+  ("vturn", 1, "vturn", 2), ("model", 3, "model", 2), ("route", 4, "route", 4),
+  ("hda_curve", 7, "curve", 3), ("hda_ramp", 1, "ramp", 3), ("turn:v", 3, "turn", 3),
+))
+def test_usb_hud_shows_only_fresh_winning_maneuver(monkeypatch, reason, turn, label, mode):
+  source = object.__new__(OpenpilotLiveSource)
+  source._max_lateral_accel = 3.0
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  cm = SimpleNamespace(desiredSource=reason, desiredSpeed=42, xTurnInfo=turn, atcType="none")
+  source._service_data = lambda service: cm if service == "carrotMan" else None
+  source.sm = SimpleNamespace(recv_time={"carrotMan": 10.0})
+  state = replace(standby_state(), cruise_kph=80, cruise_display_state="engaged")
+  monkeypatch.setattr(cluster_live.time, "monotonic", lambda: 10.999)
+  hud = source._with_live_hud_state(state)
+  assert (hud.cruise_override_label, hud.cruise_override_color_mode, hud.cruise_override_kph) == (label, mode, 42)
+  monkeypatch.setattr(cluster_live.time, "monotonic", lambda: 11.0)
+  hud = source._with_live_hud_state(state)
+  assert hud.cruise_override_label is None and hud.cruise_override_kph is None
+  cm.desiredSource = "cam"
+  assert source._with_live_hud_state(state).cruise_override_label == "cam"
+
+
 def test_live_hud_reads_active_egpu_param(monkeypatch) -> None:
   source = object.__new__(OpenpilotLiveSource)
   source._max_lateral_accel = 3.0
@@ -191,10 +217,91 @@ def test_live_driving_mode_requires_alive_valid_longitudinal_plan(alive, valid, 
   assert decorated.driving_mode == expected
 
 
-def test_live_cluster_avoids_unused_gps_subscriptions_after_trace_removal() -> None:
+def test_usb_carrot_status_uses_live_controls_even_without_plan():
+  from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+
+  class SM(dict):
+    pass
+
+  source = object.__new__(OpenpilotLiveSource)
+  source._max_lateral_accel = 3.0
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  cs = SimpleNamespace(parallaxAutoState=READY, carrotCruise=0, softHoldActive=False, brakeHoldActive=False)
+  actuators = SimpleNamespace(parallaxActive=True)
+  sm = source.sm = SM(carState=cs, carControl=SimpleNamespace(actuators=actuators))
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = sm.valid.copy()
+
+  def color():
+    return source._with_live_hud_state(standby_state()).carrot_cruise_color
+
+  gray, green = (180, 180, 180, 230), (0, 255, 0, 230)
+  assert color() == gray
+  for section in REQUESTS:
+    cs.parallaxAutoState = section
+    assert color() == green
+    actuators.parallaxActive = False
+    assert color() == gray
+    actuators.parallaxActive = True
+    for flags in (sm.alive, sm.valid):
+      flags["carControl"] = False
+      assert color() == gray
+      flags["carControl"] = True
+      flags["carState"] = False
+      assert color() is None
+      flags["carState"] = True
+  cs.carrotCruise = 1
+  cs.parallaxAutoState = OFF
+  assert color() is None
+  cs.parallaxAutoState = 0
+  assert color() == green
+  cs.softHoldActive = True
+  assert color() is None
+
+
+def test_live_cluster_subscribes_only_to_the_c3_gps_fix_source() -> None:
   assert "livePose" in LIVE_SERVICES_BASE
-  assert "gpsLocationExternal" not in LIVE_SERVICES_BASE
+  assert "gpsLocationExternal" in LIVE_SERVICES_BASE
   assert "gpsLocation" not in LIVE_SERVICES_BASE
+
+
+@pytest.mark.parametrize(("network", "strength", "kind", "dots"), [
+  ("wifi", "great", "Wi-Fi", 5), ("wifi", "good", "Wi-Fi", 4), ("wifi", "moderate", "Wi-Fi", 3),
+  ("wifi", "poor", "Wi-Fi", 2), ("wifi", "unknown", "Wi-Fi", 0), ("none", "unknown", "OFF", 0),
+  ("cell4G", "good", "4G", 4), ("cell5G", "great", "5G", 5), ("ethernet", "unknown", "LAN", 0),
+  ("unexpected", "unknown", "?", 0),
+])
+def test_usb_link_status_is_independent_of_phone_position_and_ip(network, strength, kind, dots):
+  source = object.__new__(OpenpilotLiveSource)
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  data = {
+    "deviceState": SimpleNamespace(networkType=network, networkStrength=strength),
+    "gpsLocationExternal": SimpleNamespace(hasFix=False),
+    "carrotMan": SimpleNamespace(activeCarrot=2, externalRouteActive=True, vehicleNaviAvailable=True),
+    "carrotNavi": SimpleNamespace(connected=True, vehicle=SimpleNamespace(virtualGps=False, latitude=37., longitude=127.)),
+  }
+  source._service_data = data.get
+  source.sm = SimpleNamespace(alive=dict.fromkeys(data, True), valid=dict.fromkeys(data, True))
+  state = replace(standby_state(), network_connected=True)
+  hud = source._with_live_hud_state(state)
+  assert (hud.network_type, hud.network_strength) == (kind, dots)
+  assert hud.external_nav_active and hud.vehicle_navi_available and not hud.gps_fix
+  assert hud.external_route_active and hud.active_carrot == 2
+  data["gpsLocationExternal"].hasFix = True
+  data["carrotMan"].activeCarrot = 1
+  data["carrotMan"].externalRouteActive = False
+  hud = source._with_live_hud_state(state)
+  assert hud.gps_fix and not hud.external_route_active and hud.active_carrot == 1
+  for flags in (source.sm.alive, source.sm.valid):
+    flags.update(dict.fromkeys(data, False))
+    hud = source._with_live_hud_state(state)
+    assert not hud.gps_fix and not hud.external_route_active and not hud.active_carrot
+    assert (hud.network_type, hud.network_strength) == ("?", 0)
+    flags.update(dict.fromkeys(data, True))
 
 
 def test_live_cluster_uses_authoritative_recorded_cutin_without_recomputation() -> None:
@@ -314,3 +421,45 @@ def test_live_hud_exposes_conditional_vehicle_curve_ramp_and_junction(
   assert decorated.vehicle_navi_curve_speed_kph == exp_speed
   assert decorated.vehicle_navi_curve_is_ramp == exp_ramp
   assert decorated.vehicle_navi_junction_badge == exp_badge
+
+
+def test_carrot_plus_requires_live_lateral_acceptance():
+  from types import SimpleNamespace
+  from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_label, SECTION
+
+  class Stream(dict):
+    pass
+
+  assert carrot_cruise_label(SimpleNamespace()) == "Carrot"
+  sm = Stream(carState=SimpleNamespace(parallaxAutoState=SECTION),
+              carControl=SimpleNamespace(latActive=True, actuators=SimpleNamespace(parallaxActive=True)),
+              controlsState=SimpleNamespace(parallaxSteeringActive=True))
+  sm.valid, sm.alive = dict.fromkeys(sm, True), dict.fromkeys(sm, True)
+  assert carrot_cruise_label(sm) == "Carrot+"
+  sm.alive["controlsState"] = False
+  assert carrot_cruise_label(sm) == "Carrot"
+
+
+def test_corner_warning_requires_fresh_drive_inputs_and_supports_old_messages():
+  class SM(dict):
+    pass
+
+  source = object.__new__(OpenpilotLiveSource)
+  sm = source.sm = SM(carState=SimpleNamespace(gearShifter="drive"), modelV2=SimpleNamespace(meta=SimpleNamespace()),
+                      radarState=SimpleNamespace())
+  sm.alive = dict.fromkeys(sm, True)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.recv_time = dict.fromkeys(sm, 10.0)
+  sm.logMonoTime = dict.fromkeys(sm, 10_000_000_000)
+  assert source._corner_blocked(10.1) == (False, False)
+  sm["modelV2"].meta.cornerBlockedRight = True
+  assert source._corner_blocked(10.1) == (False, True)
+  for service in sm:
+    for field, stale in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.0), (sm.logMonoTime, 9_000_000_000)):
+      old = field[service]
+      field[service] = stale
+      assert source._corner_blocked(10.1) == (False, False)
+      field[service] = old
+  for gear in ("park", "reverse", "neutral"):
+    sm["carState"].gearShifter = gear
+    assert source._corner_blocked(10.1) == (False, False)

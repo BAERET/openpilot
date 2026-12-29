@@ -45,25 +45,54 @@ def send(send_message, kind, seq, parts, flags=0, timeout=None):
                                view[offset:offset + DATA_BYTES]), timeout=remaining)
 
 
-def packets(kind, seq, parts, flags=0):
+def packet_batch(kind, seq, parts, flags=0):
   """Exact protocol-2 gadget frames for the native same-request queue."""
   raw = b''.join(memoryview(p).cast('B') for p in parts)
   if kind not in KINDS or not 0 < len(raw) <= MAX_BYTES or flags != 0:
     raise LinkError('unsupported chunked request')
-  checksum = zlib.crc32(raw)
+  from jetlink.transport import request_writer
+  checksum = request_writer.checksum(raw)
   view = memoryview(raw)
   result = []
   for offset in range(0, len(raw), DATA_BYTES):
     body = view[offset:offset + DATA_BYTES]
     length = HEADER.size + len(body)
     pad = -(P.HEADER_SIZE + length) % P.GADGET_TX_ALIGN
-    result.append(b''.join((P.pack_header(MESSAGE, seq, length, version=2),
-                           HEADER.pack(kind, flags, len(raw), offset, checksum), body, bytes(pad))))
-  return result
+    result.extend((P.pack_header(MESSAGE, seq, length, version=2),
+                   HEADER.pack(kind, flags, len(raw), offset, checksum), body, bytes(pad)))
+  # Every non-final envelope is exactly WIRE_BYTES. Join header/body views
+  # once, avoiding a second full request copy before the native AIO call.
+  return b''.join(result)
+
+
+def packets(kind, seq, parts, flags=0):
+  batch = packet_batch(kind, seq, parts, flags)
+  return [batch[i:i + WIRE_BYTES] for i in range(0, len(batch), WIRE_BYTES)]
+
+
+def _receiver_checksum():
+  # libdeflate uses the device's accelerated IEEE CRC when available. Keep
+  # zlib on platforms without it and validate the ABI before accepting data.
+  import ctypes
+  try:
+    crc = ctypes.CDLL('libdeflate.so.0').libdeflate_crc32
+    crc.argtypes = (ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t)
+    crc.restype = ctypes.c_uint32
+
+    def checksum(data):
+      return crc(0, ctypes.byref(ctypes.c_ubyte.from_buffer(data)), len(data))
+
+    probe = bytearray(range(255))
+    if checksum(probe) == zlib.crc32(probe):
+      return checksum
+  except (OSError, AttributeError):
+    pass
+  return zlib.crc32
 
 
 class Receiver:
   def __init__(self):
+    self.checksum = _receiver_checksum()
     self.clear()
 
   def clear(self):
@@ -104,11 +133,11 @@ class Receiver:
       return None
     if offset != self.offset:
       raise ValueError('missing envelope')
-    self.data[offset:offset + len(body)] = body
+    memoryview(self.data)[offset:offset + len(body)] = body
     self.offset += len(body)
     if self.offset != total:
       return None
-    if zlib.crc32(self.data) != checksum:
+    if self.checksum(self.data) != checksum:
       raise ValueError('checksum')
     result = Message(kind, msg.seq, flags, memoryview(self.data))
     self.clear()

@@ -1,10 +1,12 @@
+import ast
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
 
 from openpilot.cereal import car, log
 from openpilot.selfdrive.selfdrived.vehicle_faults import VehicleFaultMonitor, inhibit_faulted_controls
-from openpilot.selfdrive.selfdrived.tests.test_model_startup_events import Events, state_machine
+from openpilot.selfdrive.selfdrived.tests.test_model_startup_events import Events, Messages, state_machine
 
 
 def panda(count=0, *, passive=True, fault=True, uptime=10):
@@ -59,22 +61,39 @@ def test_invalid_stream_does_not_clear_confirmed_fault():
   assert m.update_pandas([panda(6000)], 101.0, valid=True)
 
 
-def test_short_fca_fault_is_not_accumulated_forever_but_recurring_fault_is():
-  m = VehicleFaultMonitor()
-  for i in range(150):
-    assert not m.update_scc(i < 6, 1 + i * 0.01, valid=True)
-  m = VehicleFaultMonitor()
-  for i in range(70):
-    m.update_scc(i < 6 or 60 <= i < 66, 1 + i * 0.01, valid=True)
-  assert m.scc_fault
-  assert m.update_scc(False, 20.0, valid=True)  # a missing interval is not recovery
-  for i in range(1, 210):
-    m.update_scc(False, 20 + i * 0.01, valid=True)
-  assert not m.scc_fault
+def test_casper_recovered_evidence_is_opt_in_and_survives_serialization():
+  cs = car.CarState.new_message()
+  assert not cs.stockSccNoLeadRecovery
+  assert not cs.stockSccNoLeadInterruption
+  cs.stockSccNoLeadRecovery = True
+  with car.CarState.from_bytes(cs.to_bytes()) as read:
+    assert read.stockSccNoLeadRecovery
+    assert not read.stockSccFault
 
 
-@pytest.mark.parametrize('name', ['pandaCanFault', 'stockSccFault', 'bus2Waiting'])
-def test_confirmed_fault_disables_state_machine_and_always_lateral(name):
+def test_casper_diagnostics_do_not_disengage_but_a_panda_fault_still_does():
+  # Run the controller fault section of update_events without starting hardware or IPC.
+  tree = ast.parse((Path(__file__).parents[1] / 'selfdrived.py').read_text(encoding='utf8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'SelfdriveD')
+  body = next(n.body for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update_events')
+  start = next(i for i, n in enumerate(body) if isinstance(n, ast.If) and 'update_pandas' in ast.unparse(n.test))
+  end = next(i for i, n in enumerate(body) if i > start and isinstance(n, ast.For) and 'pandaStates' in ast.unparse(n.iter))
+  check = compile(ast.Module(body[start:end], type_ignores=[]), '<vehicle events>', 'exec')
+  sm = Messages(valid=True, healthy=True)
+  sm.logMonoTime = {}
+  state = NS(sm=sm, vehicle_fault_monitor=VehicleFaultMonitor(), events=Events(), CP=NS(carFingerprint='HYUNDAI_CASPER_EV'))
+  cs = car.CarState.new_message(canValid=True, stockSccFault=True, stockFcaFaultConfirmed=True,
+                                stockSccLeadUnavailable=True, stockSccLeadFrozen=True)
+  for i in range(31):
+    state.events.clear()
+    cs.radarInput.receiveMonoTime = sm.logMonoTime['pandaStates'] = 1_000_000_000 + i * 100_000_000
+    sm['pandaStates'] = [panda(max(i - 20, 0) * 100, passive=i > 20, fault=i > 20)]
+    exec(check, {'self': state, 'CS': cs, 'EventName': log.OnroadEvent.EventName})
+    assert state.events == ({log.OnroadEvent.EventName.pandaCanFault} if i >= 25 else set())
+
+
+@pytest.mark.parametrize('name', ['pandaCanFault', 'bus2Waiting', 'stockSccFault', 'stockSccLeadFrozen', 'stockSccLeadUnavailable', 'stockFcaFault'])
+def test_explicit_fault_event_disables_state_machine_and_always_lateral(name):
   event = getattr(log.OnroadEvent.EventName, name)
   events = Events([event])
   machine = state_machine()

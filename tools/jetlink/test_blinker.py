@@ -172,6 +172,8 @@ def test_sender_uses_separate_bounded_message_and_expires_clock_anchor(monkeypat
                            _expect=lambda *a:SimpleNamespace(payload=protocol.encode({'ready':True,'token':'t','clock':100.})),
                            t=SimpleNamespace(send_json=lambda *a:None, send=lambda *a:sent.append(a)))
   sender = protocol.Sender(client, {'carrot_host':'jetson',protocol.CAPABILITY:True})
+  # Do not inherit the bench device's actual indicator selection.
+  sender.params = SimpleNamespace(get_bool=lambda name: name == 'IsOnroad')
   sender.send(client)
   kind, _, parts = sent[0]
   assert kind == protocol.DATA and len(parts) == 1 and isinstance(parts[0],bytes)
@@ -295,7 +297,8 @@ def test_source_uses_time_after_receiving_vehicle_messages(monkeypatch, ble, fin
   fake_params = types.ModuleType('openpilot.common.params')
   fake_params.Params = lambda: SimpleNamespace(get=lambda _:b'car-params', get_int=lambda _:0)
   fake_cereal = types.ModuleType('openpilot.cereal')
-  fake_cereal.messaging = SimpleNamespace(SubMaster=lambda _:sm)
+  from tools.jetlink import indicator_test_io as wire
+  fake_cereal.messaging = SimpleNamespace(SubMaster=lambda _:sm, PubMaster=wire.capture())
   fake_cereal.car = SimpleNamespace(CarParams=SimpleNamespace(from_bytes=lambda _:nullcontext(
     SimpleNamespace(carFingerprint=fingerprint, extFlags=HyundaiExtFlags(0)))))
   monkeypatch.setitem(sys.modules, 'openpilot.common.params', fake_params)
