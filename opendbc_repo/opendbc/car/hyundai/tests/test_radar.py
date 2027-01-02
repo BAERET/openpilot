@@ -13,6 +13,7 @@ from opendbc.car import Bus, structs
 import opendbc.car.hyundai.hyundaicanfd as hyundaicanfd
 import opendbc.car.hyundai.radar_interface as radar_interface_module
 import opendbc.car.hyundai.radar_bosch as radar_bosch_module
+from opendbc.car.hyundai.radar_group4 import GROUP4_IDS_PER_SLOT, GROUP4_TRACK_IDS, Group4TrackIds
 from opendbc.car.hyundai.radar_interface import (
   CORNER_OBJECT_STABLE_TRACK_ID_START,
   RADAR_MSG_COUNT,
@@ -275,6 +276,11 @@ class TestCanfdGroup2Radar:
 
 class TestDensoRadar:
   @staticmethod
+  def slot(point):
+    assert point.trackId in GROUP4_TRACK_IDS
+    return (point.trackId - GROUP4_TRACK_IDS.start) // GROUP4_IDS_PER_SLOT
+
+  @staticmethod
   def parse(addr, dat):
     name = f"RADAR_TRACK_{addr:x}"
     parser = CANParser("hyundai_kia_denso_front_radar_generated", [(name, 20)], 1)
@@ -285,29 +291,30 @@ class TestDensoRadar:
     # Person walking toward the parked car, left of the camera center.
     track = self.parse(0x503, "bc047efcc1fe8b00")
 
-    assert track["LONG_DIST"] == pytest.approx(7.1875)
-    assert track["LAT_DIST"] == pytest.approx(-1.625)
-    assert track["REL_SPEED"] == pytest.approx(-0.734375)
+    assert track["LONG_DIST"] == pytest.approx(5.75)
+    assert track["LAT_DIST"] == pytest.approx(-1.04)
+    assert track["REL_SPEED"] == pytest.approx(-0.5875)
     assert track["OBJECT_STATE"] == 3
 
   def test_empty_track(self):
     track = self.parse(0x507, "53fff80000000081")
 
-    assert track["LONG_DIST"] == pytest.approx(409.55)
+    assert track["LONG_DIST"] == pytest.approx(327.64)
     assert track["LAT_DIST"] == 0
     assert track["REL_SPEED"] == 0
     assert track["OBJECT_STATE"] == 0
 
   def test_long_range_lateral_distance(self):
-    # Real driving sample: treating the signed field as -12 degrees would put
-    # this target about 34 m sideways at 161 m. It is instead -3.0 m lateral.
+    # The signed field is lateral distance in metres, with a 0.04 m step.
     track = self.parse(0x506, "b664eafa00cd230b")
 
-    assert track["LONG_DIST"] == pytest.approx(161.4625)
-    assert track["LAT_DIST"] == pytest.approx(-3.0)
+    assert track["LONG_DIST"] == pytest.approx(129.17)
+    assert track["LAT_DIST"] == pytest.approx(-1.92)
+    assert track["REL_SPEED"] == pytest.approx(-20.35)
     assert track["OBJECT_STATE"] == 3
 
-  def test_parser_selection_and_point_conversion(self, monkeypatch):
+  @pytest.fixture
+  def denso_interface(self, monkeypatch):
     class FakeParams:
       def get_int(self, key):
         return 1 if key == "EnableRadarTracks" else 0
@@ -318,10 +325,13 @@ class TestDensoRadar:
     cp.flags = 0
     cp.extFlags = HyundaiExtFlags.RADAR_GROUP4.value
     cp.radarUnavailable = False
+    cp.radarTimeStep = 0.05
     cp.safetyConfigs = [structs.CarParams.SafetyConfig()]
 
-    radar_interface = RadarInterface(cp)
+    return RadarInterface(cp)
 
+  def test_parser_selection_and_point_conversion(self, denso_interface):
+    radar_interface = denso_interface
     assert radar_interface.radar_group4
     assert RADAR_MSG_COUNT4 == 8
     assert radar_interface.radar_msg_count == RADAR_MSG_COUNT4
@@ -331,12 +341,13 @@ class TestDensoRadar:
     empty_dat = bytes.fromhex("bcfff80000000081")
     packets = [(addr, active_dat if addr == 0x503 else empty_dat, 1) for addr in range(0x500, 0x508)]
     radar_data = radar_interface.update([0, packets])
-    point = next(point for point in radar_data.points if point.trackId == 35)
+    point, = radar_data.points
+    assert self.slot(point) == 3
 
     assert point.measured
-    assert point.dRel == pytest.approx(7.1875)
-    assert point.yRel == pytest.approx(1.625)
-    assert point.vRel == pytest.approx(-0.734375)
+    assert point.dRel == pytest.approx(5.75)
+    assert point.yRel == pytest.approx(1.04)
+    assert point.vRel == pytest.approx(-0.5875)
     assert math.isnan(point.aRel)
 
     # EN: Confirm that the long-range sample survives the filter and converts
@@ -346,10 +357,11 @@ class TestDensoRadar:
     long_range_dat = bytes.fromhex("b664eafa00cd230b")
     packets = [(addr, long_range_dat if addr == 0x506 else empty_dat, 1) for addr in range(0x500, 0x508)]
     radar_data = radar_interface.update([0, packets])
-    point = next(point for point in radar_data.points if point.trackId == 38)
+    point, = radar_data.points
+    assert self.slot(point) == 6
 
-    assert point.dRel == pytest.approx(161.4625)
-    assert point.yRel == pytest.approx(3.0)
+    assert point.dRel == pytest.approx(129.17)
+    assert point.yRel == pytest.approx(1.92)
 
     # EN: A state-0 raw detection must not enter a stable tracked-object slot.
     # KO: 상태 0인 raw detection이 안정적인 추적 객체 슬롯에 들어오지 않음을 확인함.
@@ -358,41 +370,150 @@ class TestDensoRadar:
     radar_data = radar_interface.update([0, packets])
     assert not radar_data.points
 
-    # EN: A real confirmed track beyond the former 205 m limit remains valid.
-    # KO: 기존 205m 상한을 넘는 실제 확정 트랙도 유효하게 유지됨.
-    confirmed_213m_track = bytes.fromhex("35854c0780f163e0")
-    packets = [(addr, confirmed_213m_track if addr == 0x503 else empty_dat, 1) for addr in range(0x500, 0x508)]
-    radar_data = radar_interface.update([0, packets])
-    point = next(point for point in radar_data.points if point.trackId == 35)
-    assert point.dRel == pytest.approx(213.275)
-    assert point.yRel == pytest.approx(-3.75)
+    # After the previous valid measurement, the slot must be cleared.
+    assert not radar_interface.pts[35].measured
 
-    # EN: The 325 m boundary is rejected, leaving ample separation from the
-    #     409.55 m empty-slot sentinel.
-    # KO: 325m 경계값을 제외해 409.55m 빈 슬롯 값과 충분한 간격을 확보함.
-    boundary_track = bytes.fromhex("bccb200000000300")
-    packets = [(addr, boundary_track if addr == 0x503 else empty_dat, 1) for addr in range(0x500, 0x508)]
-    radar_data = radar_interface.update([0, packets])
-    assert not radar_data.points
+  @pytest.mark.parametrize("addr, raw, distance, lateral, speed", [
+    (0x503, "35854c0780f163e0", 170.62, -2.40, -5.85),
+    (0x503, "d80b66f640000300", 14.59, 3.12, 0.0),
+    (0x501, "85c66cfd8c00c30f", 253.98, 0.80, 0.30),
+    (0x504, "c1c66c070c0cfb00", 253.98, -2.24, 5.1875),
+    (0x503, "3058200670be23f0", 112.80, -2.04, -26.35),
+    (0x502, "1265fcfbf0bd43b0", 130.54, 1.32, -26.70),
+  ])
+  def test_recorded_tracks(self, denso_interface, addr, raw, distance, lateral, speed):
+    # Fixed recorded bytes, independent of CANPacker and the generated DBC.
+    empty = bytes.fromhex("53fff80000000081")
+    packets = [(a, bytes.fromhex(raw) if a == addr else empty, 1) for a in range(0x500, 0x508)]
+    point, = denso_interface.update([0, packets]).points
+    assert self.slot(point) == addr - 0x500
+    assert point.measured
+    assert (point.dRel, point.yRel, point.vRel) == pytest.approx((distance, lateral, speed))
 
-    # EN: The wider profile keeps a real stable track at 4.875 m, covering more
-    #     of the outer adjacent lane than the conservative 4.5 m profile.
-    # KO: 넓어진 필터에서 4.875m의 실제 안정 트랙을 유지해 보수적인 4.5m
-    #     설정보다 바깥쪽 인접 차선을 더 넓게 포함함.
-    outer_lane_track = bytes.fromhex("d80b66f640000300")
-    packets = [(addr, outer_lane_track if addr == 0x503 else empty_dat, 1) for addr in range(0x500, 0x508)]
-    radar_data = radar_interface.update([0, packets])
-    point = next(point for point in radar_data.points if point.trackId == 35)
-    assert point.yRel == pytest.approx(4.875)
+  def test_recorded_reflection_stays_outside_gate(self, denso_interface):
+    # The same 4.48 m reflection was previously decoded as 7.0 m and rejected.
+    raw = bytes.fromhex("d80b66f200000300")
+    empty = bytes.fromhex("d8fff80000000081")
+    packets = [(a, raw if a == 0x503 else empty, 1) for a in range(0x500, 0x508)]
+    assert not denso_interface.update([0, packets]).points
 
-    # EN: Tracks beyond the widened envelope are rejected as roadside clutter;
-    #     this payload differs only in lateral distance (-7.0 m).
-    # KO: 넓어진 범위를 벗어난 트랙은 도로변 잡음으로 제외함. 이 payload는
-    #     횡방향 거리(-7.0m)만 다름.
-    far_side_reflection = bytes.fromhex("d80b66f200000300")
-    packets = [(addr, far_side_reflection if addr == 0x503 else empty_dat, 1) for addr in range(0x500, 0x508)]
-    radar_data = radar_interface.update([0, packets])
-    assert not radar_data.points
+  def test_new_object_resets_only_its_slot(self, denso_interface):
+    def scan(n, flags=0, omit_first=False):
+      empty = bytes([n]) + bytes.fromhex("fff80000000081")
+      packets = []
+      for addr in range(0x501 if omit_first else 0x500, 0x508):
+        # Two tracked objects with increasing speed and no geometric jump.
+        tag = flags if addr == 0x500 else 0x0c
+        data = bytes([n, 0x27, 0x10, 0, tag]) + ((n * 8 << 3) | 3).to_bytes(2, "big") + bytes(1)
+        packets.append((addr, data if addr < 0x502 else empty, 1))
+      ns = (n + 1) * 50_000_000
+      return denso_interface.update_carrot(10.0, 0.0, ns * 1e-9, [(ns, packets)])
+
+    assert scan(0) is None  # establish radarTimeStep
+    for i in range(1, 10):
+      first, other = scan(i, 0x0c).points
+    assert first.aLead > 0 and other.aLead > 0
+    old_id, other_id = first.trackId, other.trackId
+    new, other = scan(10, 0x1c).points
+    assert self.slot(new) == 0 and self.slot(other) == 1
+    assert new.trackId != old_id and old_id not in denso_interface.tracks
+    assert new.measured and new.trackState == 0 and new.dRel == pytest.approx(50)
+    assert new.aLead == new.jLead == 0
+    assert other.trackId == other_id and other.aLead > 0
+    assert denso_interface.tracks[new.trackId].cnt == 1
+    assert denso_interface.tracks[other_id].cnt == 10
+
+    # 0x507 still triggers publication when 0x500 was held from the last scan.
+    held, _ = scan(11, omit_first=True).points
+    assert held.trackId == new.trackId
+    assert denso_interface.tracks[new.trackId].cnt == 2
+    for i in range(12, 16):
+      continued, _ = scan(i, 0x08).points
+      assert continued.trackId == new.trackId
+      if i < 15:
+        assert continued.aLead == continued.jLead == 0
+    assert continued.aLead > 0
+
+  def test_assignment_outside_gate_and_duplicate_counter(self, denso_interface):
+    def scan(counter, flags, distance):
+      msg = bytes([counter]) + distance.to_bytes(2, "big") + bytes([0, flags, 0, 3, 0])
+      empty = bytes([counter]) + bytes.fromhex("fff80000000081")
+      return denso_interface.update([0, [(a, msg if a == 0x507 else empty, 1) for a in range(0x500, 0x508)]])
+
+    first, = scan(254, 0x0c, 2000).points
+    assert not scan(255, 0x10, 52000).points
+    replacement = denso_interface.pts[39].trackId
+    assert replacement != first.trackId
+    assert not scan(255, 0x10, 52000).points
+    visible, = scan(0, 0x0c, 2000).points
+    assert visible.trackId == replacement
+    assert self.slot(visible) == 7
+
+  def test_slot_id_boundaries(self):
+    ids = Group4TrackIds()
+    ids.generations[-1] = GROUP4_IDS_PER_SLOT - 1
+    last = ids.update(7, 255, 3, 0x0c)
+    assert last == GROUP4_TRACK_IDS.stop - 1
+    wrapped = ids.update(7, 0, 3, 0x10)
+    assert wrapped == last + 1 - GROUP4_IDS_PER_SLOT
+    assert ids.update(7, 1, 0, 0x10) == wrapped
+    assert ids.update(6, 1, 3, 0x10) < wrapped
+
+  def test_corner_ids_skip_denso_range(self):
+    manager = CornerObjectTrackIdManager()
+    manager.next_track_id = GROUP4_TRACK_IDS.start
+    candidate = (240, 108, 240, 40, 25.0, 2.8, 1.0, -0.2, 0.0)
+    assert manager.get_track_ids("corner180", [candidate])[240] == GROUP4_TRACK_IDS.stop
+
+  @pytest.mark.parametrize("speed_raw, expected", [
+    (0x1000, -51.2),
+    (0x17ff, -25.6125),
+    (0x1800, -25.6),
+    (0x1fff, -0.0125),
+    (0x0000, 0.0),
+    (0x07ff, 25.5875),
+    (0x0800, 25.6),
+    (0x0fff, 51.1875),
+  ])
+  def test_relative_speed_sign_and_state(self, speed_raw, expected):
+    raw = bytes.fromhex("0107d00000") + ((speed_raw << 3) | 3).to_bytes(2, "big") + bytes([0])
+    track = self.parse(0x503, raw.hex())
+    assert track["REL_SPEED"] == pytest.approx(expected)
+    assert track["OBJECT_STATE"] == 3
+    assert "OBJECT_FLAG_2" not in track
+
+  @pytest.mark.parametrize("long_raw, lat_raw, state, expected", [
+    (32, 0, 3, False),        # 0.160 m
+    (33, 0, 3, True),         # 0.165 m
+    (40, 0, 3, True),         # 0.200 m
+    (41, 0, 3, True),         # 0.205 m
+    (51999, 0, 3, True),      # 259.995 m
+    (52000, 0, 3, False),     # 260 m
+    (64999, 0, 3, False),     # 324.995 m
+    (65000, 0, 3, False),     # 325 m
+    (0xfff8, 0, 0, False),    # empty slot
+    (0xfff8, 0, 3, False),    # empty-slot distance with corrupt state
+    (2000, 0, 0, False),
+    (2000, 0, 2, False),
+    (2000, 0, 4, False),
+    (2000, -96, 3, True),     # -3.84 m
+    (2000, 96, 3, True),      # +3.84 m
+    (2000, -97, 3, False),    # -3.88 m
+    (2000, 97, 3, False),     # +3.88 m
+    (2000, -150, 3, False),   # -6.00 m
+    (2000, 150, 3, False),    # +6.00 m
+    (2000, -151, 3, False),   # -6.04 m
+    (2000, 151, 3, False),    # +6.04 m
+  ])
+  def test_physical_bounds(self, denso_interface, long_raw, lat_raw, state, expected):
+    raw = bytes([1]) + long_raw.to_bytes(2, "big") + ((lat_raw & 0x7ff) << 5).to_bytes(2, "big") + bytes([0, state, 0])
+    empty = bytes.fromhex("01fff80000000081")
+    packets = [(a, raw if a == 0x503 else empty, 1) for a in range(0x500, 0x508)]
+    points = denso_interface.update([0, packets]).points
+    assert len(points) == int(expected)
+    if expected:
+      assert points[0].dRel == pytest.approx(long_raw * 0.005)
+      assert points[0].yRel == pytest.approx(-lat_raw * 0.04)
 
 
 class TestRadarGroup3:

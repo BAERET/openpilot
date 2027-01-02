@@ -1,3 +1,4 @@
+from opendbc.car.hyundai.radar_group4 import GROUP4_TRACK_IDS
 from openpilot.selfdrive.controls.lib.cutin_helpers import (
   associate_cutin_tracks,
   combine_cutin_future_projection,
@@ -7,6 +8,8 @@ from openpilot.selfdrive.controls.lib.cutin_helpers import (
   is_cutin_track_discontinuous,
   is_fast_cutin_entry,
   is_corner_confirmed_near_cutin,
+  is_corner_track_id,
+  is_stable_corner_track_id,
   is_front_radar_cutin_candidate,
   is_front_radar_cutin_enabled,
   is_side_corner_object,
@@ -15,6 +18,16 @@ from openpilot.selfdrive.controls.lib.cutin_helpers import (
 
 
 class TestFrontRadarCutin:
+  def test_denso_object_ids_are_front_tracks_with_separate_histories(self):
+    first = GROUP4_TRACK_IDS.start
+    for track_id in (first, GROUP4_TRACK_IDS.stop - 1):
+      assert not is_corner_track_id(track_id) and not is_stable_corner_track_id(track_id)
+    assert is_stable_corner_track_id(1000)
+    assert is_stable_corner_track_id(GROUP4_TRACK_IDS.stop)
+    point = (15.0, 1.0, -1.5)
+    assert associate_cutin_tracks({first: point}, {first: point}) == {first: first}
+    assert associate_cutin_tracks({first: point}, {first + 1: point}) == {}
+
   def test_corner_track_lateral_jump_resets_cutin_history(self):
     assert is_cutin_track_discontinuous(
       True,

@@ -4,6 +4,8 @@ from typing import Any
 
 import numpy as np
 
+from opendbc.car.hyundai.radar_group4 import GROUP4_TRACK_IDS
+
 
 CUTIN_ENTER_PROB_GAIN = 0.12
 CUTIN_DPATH_RATE_WINDOW_S = 0.25
@@ -64,7 +66,7 @@ def is_corner_track_id(track_id: int) -> bool:
 
 
 def is_stable_corner_track_id(track_id: int) -> bool:
-  return track_id >= STABLE_CORNER_TRACK_ID_START
+  return track_id >= STABLE_CORNER_TRACK_ID_START and track_id not in GROUP4_TRACK_IDS
 
 
 def is_corner_radar_source(source: Any) -> bool:
@@ -284,9 +286,9 @@ def associate_cutin_tracks(
   candidates: list[tuple[float, int, int]] = []
   for current_id, (d_rel, y_rel, v_rel) in current.items():
     for previous_id, (prev_d_rel, prev_y_rel, prev_v_rel) in previous.items():
-      # Stable corner IDs describe the physical radar object, not its CAN slot.
-      # Never carry cut-in history between two different physical objects.
-      if current_id != previous_id and (is_stable_corner_track_id(current_id) or is_stable_corner_track_id(previous_id)):
+      # Stable IDs include both corner objects and Denso front objects.
+      # Never carry cut-in history across a slot reassignment.
+      if current_id != previous_id and max(current_id, previous_id) >= STABLE_CORNER_TRACK_ID_START:
         continue
       d_delta = abs(d_rel - prev_d_rel)
       y_delta = abs(y_rel - prev_y_rel)

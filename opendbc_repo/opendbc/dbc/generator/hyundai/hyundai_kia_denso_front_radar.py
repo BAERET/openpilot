@@ -51,15 +51,17 @@ BU_: XXX
     # KO: 2018-2019 Kia Sorento UM의 Denso DNMWR006 레이더는 0x500~0x507에서
     #     안정적인 추적 객체 8개를 20Hz로 전송함. 0x508 이후의 거리순 raw
     #     detection은 안정적인 트랙으로 디코딩하지 않음.
+    # Byte 5 bit 7 is the sign of the 13-bit relative speed. Dropping it
+    # wraps closing speeds below -25.6 m/s into apparent opening speeds.
+    # 5번 바이트의 최상위 비트는 13비트 상대속도의 부호 비트임.
     for address in range(0x500, 0x508):
       f.write(f"""
 BO_ {address} RADAR_TRACK_{address:x}: 8 RADAR
  SG_ COUNTER : 7|8@0+ (1,0) [0|255] "" XXX
- SG_ LONG_DIST : 15|16@0+ (0.00625,0) [0|409.59375] "m" XXX
- SG_ LAT_DIST : 31|11@0- (0.0625,0) [-64|63.9375] "m" XXX
+ SG_ LONG_DIST : 15|16@0+ (0.005,0) [0|327.675] "m" XXX
+ SG_ LAT_DIST : 31|11@0- (0.04,0) [-40.96|40.92] "m" XXX
  SG_ OBJECT_FLAGS_1 : 36|5@0+ (1,0) [0|31] "" XXX
- SG_ OBJECT_FLAG_2 : 47|1@0+ (1,0) [0|1] "" XXX
- SG_ REL_SPEED : 46|12@0- (0.015625,0) [-32|31.984375] "m/s" XXX
+ SG_ REL_SPEED : 47|13@0- (0.0125,0) [-51.2|51.1875] "m/s" XXX
  SG_ OBJECT_STATE : 50|3@0+ (1,0) [0|7] "" XXX
  SG_ OBJECT_DETAIL : 63|8@0+ (1,0) [0|255] "" XXX
 """)

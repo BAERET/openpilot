@@ -19,15 +19,17 @@ from opendbc.car.hyundai.values import DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
+from opendbc.car.hyundai.radar_group4 import GROUP4_SLOTS, GROUP4_TRACK_IDS, Group4TrackIds
 
 SCC_TID = 0
 RADAR_START_ADDR = 0x500
 RADAR_MSG_COUNT = 64
 RADAR_REQUIRED_MSG_COUNT = 32
 MANDO_HALF_PERIOD_NS = 25_000_000  # 20 Hz. Bound a missing tail to half a scan.
-RADAR_MSG_COUNT4 = 8
-RADAR_GROUP4_MAX_LONG_DIST = 325.0
-RADAR_GROUP4_MAX_YREL = 6.0
+RADAR_MSG_COUNT4 = GROUP4_SLOTS
+RADAR_GROUP4_MIN_LONG_DIST = 0.16  # 32 * 0.005 m
+RADAR_GROUP4_MAX_LONG_DIST = 260.0  # 52000 * 0.005 m
+RADAR_GROUP4_MAX_YREL = 3.84  # 96 * 0.04 m
 RADAR_START_ADDR_CANFD1 = 0x210
 RADAR_MSG_COUNT1 = 16
 RADAR_START_ADDR_CANFD2 = 0x3A5  # Group 2; Group 1 uses two 0x210 messages. Pending validation.
@@ -145,6 +147,8 @@ class CornerObjectTrackIdManager:
       if matches:
         track_id = min(matches)[2]
       else:
+        if self.next_track_id in GROUP4_TRACK_IDS:
+          self.next_track_id = GROUP4_TRACK_IDS.stop
         track_id = self.next_track_id
         self.next_track_id += 1
       assignments[slot_id] = track_id
@@ -653,6 +657,7 @@ class RadarInterface(RadarInterfaceBase):
     self.corner_object_430_noncenter_inward_frames = {}
 
     self.group3_track_ids = Group3TrackIds()
+    self.group4_track_ids = Group4TrackIds() if self.radar_group4 else None
 
     # Initialize pts
     if self.rcp_tracks is not None:
@@ -981,17 +986,19 @@ class RadarInterface(RadarInterfaceBase):
         # EN: DNMWR006 exposes eight stable tracked-object slots at 0x500-0x507.
         #     Messages from 0x508 onward are distance-sorted raw detections without
         #     stable IDs, so they are excluded. OBJECT_STATE 3 is a confirmed track;
-        #     empty slots use LONG_DIST raw 0xfff8 (409.55 m). Driving logs reached
-        #     317.80 m, so 325 m preserves every observed confirmed track while
-        #     retaining margin from the empty-slot sentinel. Keep the +/-6 m
-        #     ego/adjacent-lane envelope to suppress farther roadside reflections.
-        # KO: DNMWR006의 안정적인 추적 객체 슬롯은 0x500~0x507의 8개임.
-        #     0x508 이후 메시지는 고정 ID가 없는 거리순 raw detection이므로 제외함.
-        #     OBJECT_STATE 3은 확정 추적 객체이며, 빈 슬롯은 LONG_DIST raw
-        #     0xfff8(409.55m)을 사용함. 주행 로그의 최대값은 317.80m였으므로
-        #     325m 상한으로 관측된 확정 트랙을 모두 보존하면서 빈 슬롯 값과 충분한
-        #     여유를 확보함. 원거리 도로변 반사를 줄이기 위해 좌우 6m 범위를 유지함.
-        valid = (msg['OBJECT_STATE'] == 3 and 0.2 < msg['LONG_DIST'] < RADAR_GROUP4_MAX_LONG_DIST and
+        #     empty slots use LONG_DIST raw 0xfff8 (327.64 m). The corrected
+        #     scales retain the previous raw acceptance limits: 32 < long < 52000
+        #     and |lat| <= 96. Recalibrate physical units without widening the gate.
+        # KO: DNMWR006의 0x500~0x507 중 상태 3인 확정 트랙만 사용함.
+        #     빈 슬롯 0xfff8은 327.64m임. 환산 계수를 바꿔도 기존 원시값의
+        #     허용 범위를 유지하도록 종거리 0.16m 초과 260m 미만, 횡거리
+        #     좌우 3.84m 이내로 제한함.
+        # Consume the flag once per fresh slot, including objects outside the
+        # position gate. A held CAN value must not restart the filter again.
+        if addr in updated_messages:
+          self.pts[t_id].trackId = self.group4_track_ids.update(
+            addr - self.radar_start_addr, int(msg['COUNTER']), int(msg['OBJECT_STATE']), int(msg['OBJECT_FLAGS_1']))
+        valid = (msg['OBJECT_STATE'] == 3 and RADAR_GROUP4_MIN_LONG_DIST < msg['LONG_DIST'] < RADAR_GROUP4_MAX_LONG_DIST and
                  abs(msg['LAT_DIST']) <= RADAR_GROUP4_MAX_YREL)
       else:
         # Only report measurements from this scan, including on a tail timeout.
